@@ -313,6 +313,9 @@ with check (lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com'
 
 drop policy if exists "Public reads featured gallery" on public.home_gallery;
 drop policy if exists "Admin manages gallery" on public.home_gallery;
+drop policy if exists "Admin updates gallery" on public.home_gallery;
+drop policy if exists "Admin deletes gallery" on public.home_gallery;
+drop policy if exists "Admin inserts gallery items" on public.home_gallery;
 create policy "Public reads featured gallery"
 on public.home_gallery for select
 to anon, authenticated
@@ -321,11 +324,50 @@ using (
   or lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com'
 );
 
-create policy "Admin manages gallery"
-on public.home_gallery for all
+create policy "Admin updates gallery"
+on public.home_gallery for update
 to authenticated
-using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com')
-with check (lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com');
+using (
+  exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
+)
+with check (
+  exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
+);
+
+create policy "Admin deletes gallery"
+on public.home_gallery for delete
+to authenticated
+using (
+  exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
+);
+
+create policy "Admin inserts gallery items"
+on public.home_gallery for insert
+to authenticated
+with check (
+  created_by = auth.uid()
+  and exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
+);
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
