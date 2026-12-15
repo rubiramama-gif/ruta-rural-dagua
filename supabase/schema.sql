@@ -223,6 +223,9 @@ alter table public.profiles enable row level security;
 alter table public.trip_requests enable row level security;
 alter table public.home_gallery enable row level security;
 
+grant select on public.home_gallery to anon, authenticated;
+grant insert, update, delete on public.home_gallery to authenticated;
+
 drop policy if exists "Users read own profile" on public.profiles;
 drop policy if exists "Users insert own profile" on public.profiles;
 drop policy if exists "Users update own profile" on public.profiles;

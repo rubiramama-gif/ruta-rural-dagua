@@ -197,6 +197,9 @@
       color: var(--green);
       font-weight: 900;
     }
+    .avatar-wrap { position: relative; width: 44px; height: 44px; }
+    .avatar-wrap .avatar { position: absolute; inset: 0; }
+    .avatar-wrap img.avatar { object-fit: cover; }
     .actions { display: flex; gap: 8px; margin-top: 12px; }
     .actions button { flex: 1; min-height: 42px; }
     .bottom-nav {
@@ -771,9 +774,10 @@
         return `
         <div class="trip">
           <div class="profile-row">
-            ${avatarUrl
-              ? `<img class="avatar" src="${escapeHtml(avatarUrl)}" alt="">`
-              : `<span class="avatar">${escapeHtml((person.name || person.id).slice(0, 1).toUpperCase())}</span>`}
+            <span class="avatar-wrap">
+              <span class="avatar">${escapeHtml((person.name || person.id).slice(0, 1).toUpperCase())}</span>
+              ${avatarUrl ? `<img class="avatar" src="${escapeHtml(avatarUrl)}" alt="" onerror="this.remove()">` : ""}
+            </span>
             <div><b>${escapeHtml(person.name || "Sin nombre")}</b><br><span class="count">${escapeHtml(person.role)}</span></div>
           </div>
           ${person.role === "conductor" ? `

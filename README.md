@@ -23,7 +23,7 @@ En la pantalla de acceso, inicia sesión con `rubiramama@gmail.com` y la contras
 
 ### Fotos y galería
 
-Vuelve a ejecutar `supabase/schema.sql` después de actualizar la app para crear los campos, buckets privados para fotos de perfil/vehículo, y la galería pública. Cada usuario puede cargar su foto; los conductores también registran placa e imagen del vehículo. Como administrador, entra en **Inicio > Galería de inicio**, carga una imagen o PDF y pulsa **Mostrar en Inicio**. El archivo elegido queda visible en la pantalla de inicio, incluso antes de iniciar sesión.
+Vuelve a ejecutar `supabase/schema.sql` en el editor SQL de Supabase después de actualizar la app. El script es idempotente y configura los permisos de tabla y las políticas RLS de la galería, además de los campos y buckets para fotos de perfil/vehículo. Cada usuario puede cargar su foto; los conductores también registran placa e imagen del vehículo. Como administrador, entra en **Inicio > Galería de inicio**, carga una imagen o PDF y pulsa **Mostrar en Inicio**. El archivo elegido queda visible en la pantalla de inicio, incluso antes de iniciar sesión.
 
 ## Ejecutar localmente
 
