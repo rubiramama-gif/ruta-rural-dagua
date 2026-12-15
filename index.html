@@ -855,9 +855,11 @@
       return message("galleryMessage", "El archivo no puede superar 10 MB.", "error");
     }
     $("uploadGalleryFile").disabled = true;
+    let uploadStage = "subir el archivo al almacenamiento";
     try {
       const path = "gallery/" + crypto.randomUUID() + "-" + safeFileName(file.name);
       await uploadMedia(GALLERY_BUCKET, path, file);
+      uploadStage = "guardar el archivo en la galería";
       await rest("home_gallery", "POST", "", {
         title,
         object_path: path,
@@ -870,7 +872,7 @@
       message("galleryMessage", "Archivo agregado. Elige “Mostrar en Inicio” para publicarlo.", "success");
       loadGalleryItems();
     } catch (error) {
-      message("galleryMessage", error.message, "error");
+      message("galleryMessage", "Error al " + uploadStage + ": " + error.message, "error");
     } finally {
       $("uploadGalleryFile").disabled = false;
     }

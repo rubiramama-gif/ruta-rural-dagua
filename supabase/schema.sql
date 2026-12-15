@@ -185,7 +185,12 @@ security definer
 set search_path = ''
 as $$
 begin
-  if lower(coalesce(auth.jwt() ->> 'email', '')) <> 'rubiramama@gmail.com' then
+  if not exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  ) then
     raise exception 'Solo el administrador puede aprobar perfiles';
   end if;
 
@@ -202,7 +207,12 @@ security definer
 set search_path = ''
 as $$
 begin
-  if lower(coalesce(auth.jwt() ->> 'email', '')) <> 'rubiramama@gmail.com' then
+  if not exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  ) then
     raise exception 'Solo el administrador puede publicar archivos';
   end if;
 
@@ -321,7 +331,12 @@ on public.home_gallery for select
 to anon, authenticated
 using (
   selected
-  or lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com'
+  or exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
 );
 
 create policy "Admin updates gallery"
@@ -404,7 +419,12 @@ using (
   and (storage.foldername(name))[1] = 'profiles'
   and (
     (storage.foldername(name))[2] = auth.uid()::text
-    or lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com'
+    or exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid()
+        and p.role = 'administrador'
+        and p.approved = true
+    )
   )
 );
 
@@ -440,5 +460,10 @@ to authenticated
 with check (
   bucket_id = 'ruta-rural-gallery'
   and (storage.foldername(name))[1] = 'gallery'
-  and lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com'
+  and exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  )
 );
