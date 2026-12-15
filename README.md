@@ -17,7 +17,13 @@ Después confirma que Authentication permite correos, y añade el dominio de Git
 - Authentication > URL Configuration > Redirect URLs
 - Authentication > Providers > Email
 
-El usuario administrador se define por el correo configurado en `index.html`.
+### Ingreso de administrador
+
+En la pantalla de acceso, inicia sesión con `rubiramama@gmail.com` y la contraseña de esa cuenta de Supabase. No hay una contraseña predeterminada. Si la cuenta todavía no existe, créala desde la app con ese correo y confirma el correo si Supabase lo solicita. La base de datos asigna el rol de administrador a esa dirección; escoger “Conductor” o “Pasajero” no concede permisos administrativos.
+
+### Fotos y galería
+
+Vuelve a ejecutar `supabase/schema.sql` después de actualizar la app para crear los campos, buckets privados para fotos de perfil/vehículo, y la galería pública. Cada usuario puede cargar su foto; los conductores también registran placa e imagen del vehículo. Como administrador, entra en **Inicio > Galería de inicio**, carga una imagen o PDF y pulsa **Mostrar en Inicio**. Solo el archivo elegido se muestra en el Inicio de los usuarios.
 
 ## Ejecutar localmente
 

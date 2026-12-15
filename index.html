@@ -153,6 +153,38 @@
     .error { color: var(--danger); }
     .success { color: #087a47; }
     .profile-row { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 10px; }
+    .photo-preview {
+      width: 100%;
+      max-height: 220px;
+      object-fit: cover;
+      border-radius: 12px;
+      margin-top: 8px;
+      background: var(--green-light);
+    }
+    .avatar-preview { width: 92px; height: 92px; border-radius: 50%; }
+    .gallery-preview {
+      display: block;
+      width: 100%;
+      max-height: 360px;
+      margin-top: 12px;
+      object-fit: contain;
+      border-radius: 14px;
+      background: #edf2ef;
+    }
+    .gallery-document {
+      display: grid;
+      min-height: 130px;
+      place-items: center;
+      border-radius: 14px;
+      background: var(--green-light);
+      color: var(--green);
+      font-size: 15px;
+      font-weight: 800;
+      text-align: center;
+      padding: 18px;
+    }
+    .gallery-document a { color: inherit; }
+    .file-input { padding: 10px; }
     .avatar {
       width: 44px;
       height: 44px;
@@ -237,6 +269,11 @@
       </div>
 
       <section id="view-home" class="view active">
+        <section id="featuredGallery" class="card hidden" aria-live="polite">
+          <div class="section-title"><h2 id="featuredTitle"></h2></div>
+          <div id="featuredFile"></div>
+        </section>
+
         <section class="card" id="passengerHome">
           <div class="section-title"><h2>Solicitar viaje</h2></div>
           <label>Origen<input id="origin" value="Borrero Ayerbe, Valle del Cauca"></label>
@@ -251,8 +288,20 @@
         </section>
 
         <section class="card" id="adminHome">
-          <div class="section-title"><h2>Usuarios pendientes</h2><span id="pendingCount" class="count"></span></div>
+          <div class="section-title"><h2>Perfiles de usuarios</h2><span id="pendingCount" class="count"></span></div>
           <div id="adminProfiles"></div>
+        </section>
+
+        <section class="card hidden" id="adminGallery">
+          <div class="section-title"><h2>Galería de inicio</h2></div>
+          <p class="count">Sube imágenes o PDF y elige cuál se verá al abrir Inicio.</p>
+          <label>Nombre del archivo<input id="galleryTitle" maxlength="80" placeholder="Ej. Horarios de transporte"></label>
+          <label>Archivo (imagen o PDF, máximo 10 MB)
+            <input id="galleryFile" class="file-input" type="file" accept="image/*,application/pdf">
+          </label>
+          <button id="uploadGalleryFile" class="button">Agregar a la galería</button>
+          <p id="galleryMessage"></p>
+          <div id="galleryItems"></div>
         </section>
       </section>
 
@@ -266,9 +315,16 @@
       <section id="view-profile" class="view">
         <section class="card">
           <div class="section-title"><h2>Mi perfil</h2></div>
+          <label>Foto de perfil<input id="avatarFile" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+          <img id="avatarPreview" class="photo-preview avatar-preview hidden" alt="Vista previa de foto de perfil">
           <label>Nombre<input id="profileName"></label>
           <label>Teléfono<input id="profilePhone" inputmode="tel"></label>
           <label>WhatsApp<input id="profileWhatsapp" inputmode="tel" placeholder="573001234567"></label>
+          <div id="vehicleFields" class="hidden">
+            <label>Placa del vehículo<input id="vehiclePlate" maxlength="12" autocomplete="off"></label>
+            <label>Foto del vehículo<input id="vehicleFile" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+            <img id="vehiclePreview" class="photo-preview hidden" alt="Vista previa del vehículo">
+          </div>
           <button id="saveProfile" class="button">Guardar perfil</button>
           <p id="profileMessage"></p>
           <button id="logout" class="button secondary" style="margin-top:12px">Cerrar sesión</button>
@@ -299,9 +355,13 @@
   const SUPABASE_URL = "https://zffcmanulokmlpnwulmp.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_c6DX0BnU4GG2no5QZ78rKQ_ZsBuX_Q5";
   const SESSION_KEY = "ruta-rural-session";
+  const PROFILE_BUCKET = "ruta-rural-profiles";
+  const GALLERY_BUCKET = "ruta-rural-gallery";
   const $ = id => document.getElementById(id);
   let profile = null;
   let sessionUser = null;
+  let avatarFile = null;
+  let vehicleFile = null;
 
   function message(id, text, type = "") {
     $(id).textContent = text;
@@ -362,6 +422,69 @@
     return api("/rest/v1/" + table + query, options);
   }
 
+  function mediaUrl(path) {
+    return SUPABASE_URL + "/storage/v1/object/public/" + GALLERY_BUCKET + "/" +
+      path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function safeFileName(name) {
+    return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-").slice(-100);
+  }
+
+  async function uploadMedia(bucket, path, file) {
+    const response = await fetch(SUPABASE_URL + "/storage/v1/object/" + bucket + "/" +
+      path.split("/").map(encodeURIComponent).join("/"), {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: "Bearer " + getSession().access_token,
+        "Content-Type": file.type,
+        "x-upsert": "true"
+      },
+      body: file
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message || body.error || "No se pudo subir el archivo.");
+    }
+    return mediaUrl(path);
+  }
+
+  async function signedProfileUrl(path) {
+    if (!path) return "";
+    const data = await api("/storage/v1/object/sign/" + PROFILE_BUCKET + "/" +
+      path.split("/").map(encodeURIComponent).join("/"), {
+      method: "POST",
+      body: JSON.stringify({ expiresIn: 3600 })
+    });
+    return new URL(data.signedURL, SUPABASE_URL).toString();
+  }
+
+  async function setProfileImage(preview, path) {
+    if (!path) {
+      preview.removeAttribute("src");
+      preview.classList.add("hidden");
+      return;
+    }
+    try {
+      preview.src = await signedProfileUrl(path);
+      preview.classList.remove("hidden");
+    } catch (error) {
+      console.error("No se pudo cargar una imagen privada del perfil:", error);
+    }
+  }
+
+  function showImagePreview(input, preview, file) {
+    if (file) {
+      preview.src = URL.createObjectURL(file);
+      preview.classList.remove("hidden");
+    } else {
+      preview.removeAttribute("src");
+      preview.classList.add("hidden");
+    }
+  }
+
   document.querySelectorAll(".nav-button").forEach(button => {
     button.onclick = () => {
       document.querySelectorAll(".nav-button").forEach(item => item.classList.remove("active"));
@@ -372,6 +495,15 @@
   });
 
   $("authForm").onsubmit = event => event.preventDefault();
+
+  $("avatarFile").onchange = event => {
+    avatarFile = event.target.files[0] || null;
+    showImagePreview(event.target, $("avatarPreview"), avatarFile);
+  };
+  $("vehicleFile").onchange = event => {
+    vehicleFile = event.target.files[0] || null;
+    showImagePreview(event.target, $("vehiclePreview"), vehicleFile);
+  };
 
   $("register").onclick = async () => {
     const email = $("email").value.trim();
@@ -435,7 +567,13 @@
     $("auth").classList.add("hidden");
     $("app").classList.remove("hidden");
 
-    let data = await rest("profiles", "GET", "?select=*&id=eq." + encodeURIComponent(sessionUser.id));
+    let data;
+    try {
+      data = await rest("profiles", "GET", "?select=*&id=eq." + encodeURIComponent(sessionUser.id));
+    } catch (error) {
+      message("authMessage", "No se pudo cargar el perfil: " + error.message, "error");
+      return;
+    }
     let record = Array.isArray(data) ? data[0] : null;
     if (!record) {
       const admin = sessionUser.email.toLowerCase() === "rubiramama@gmail.com";
@@ -451,18 +589,30 @@
     }
 
     profile = record;
+    if (sessionUser.email.toLowerCase() === "rubiramama@gmail.com") {
+      profile = { ...profile, role: "administrador", approved: true };
+    }
     const displayName = profile.name || sessionUser.email;
     $("welcome").textContent = "Hola, " + displayName;
     $("rolePill").textContent = profile.role;
     $("profileName").value = profile.name || "";
     $("profilePhone").value = profile.phone || "";
     $("profileWhatsapp").value = profile.whatsapp || "";
+    $("vehiclePlate").value = profile.vehicle_plate || "";
+    $("vehicleFields").classList.toggle("hidden", profile.role !== "conductor");
+    showImagePreview(null, $("avatarPreview"), null);
+    showImagePreview(null, $("vehiclePreview"), null);
+    await Promise.all([
+      setProfileImage($("avatarPreview"), profile.avatar_path),
+      setProfileImage($("vehiclePreview"), profile.vehicle_image_path)
+    ]);
 
     const approved = profile.role === "administrador" || profile.approved;
     $("approvalBanner").classList.toggle("hidden", Boolean(approved));
     $("passengerHome").classList.toggle("hidden", profile.role !== "pasajero");
     $("conductorHome").classList.toggle("hidden", profile.role !== "conductor");
     $("adminHome").classList.toggle("hidden", profile.role !== "administrador");
+    $("adminGallery").classList.toggle("hidden", profile.role !== "administrador");
 
     $("heroText").textContent = profile.role === "conductor"
       ? "Revisa las solicitudes pendientes de tu zona."
@@ -470,6 +620,7 @@
         ? "Gestiona perfiles y solicitudes de la comunidad."
         : "Solicita un viaje rural de forma rápida.";
 
+    loadFeaturedGallery();
     if (!approved) {
       $("trips").innerHTML = '<p class="empty">Tu perfil debe ser aprobado antes de gestionar viajes.</p>';
       return;
@@ -478,17 +629,46 @@
     loadTrips();
     if (profile.role === "conductor") loadConductorTrips();
     if (profile.role === "administrador") loadAdminProfiles();
+    if (profile.role === "administrador") loadGalleryItems();
   }
 
   $("saveProfile").onclick = async () => {
+    const allowedImages = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    if ((avatarFile && !allowedImages.includes(avatarFile.type)) ||
+        (vehicleFile && !allowedImages.includes(vehicleFile.type))) {
+      return message("profileMessage", "Usa una imagen JPG, PNG, WebP o GIF.", "error");
+    }
+    if ((avatarFile?.size || 0) > 10 * 1024 * 1024 ||
+        (vehicleFile?.size || 0) > 10 * 1024 * 1024) {
+      return message("profileMessage", "Cada imagen debe pesar menos de 10 MB.", "error");
+    }
     const changes = {
       name: $("profileName").value.trim(),
       phone: $("profilePhone").value.trim(),
-      whatsapp: $("profileWhatsapp").value.trim()
+      whatsapp: $("profileWhatsapp").value.trim(),
+      vehicle_plate: profile.role === "conductor" ? $("vehiclePlate").value.trim().toUpperCase() : profile.vehicle_plate || null
     };
     try {
+      if (avatarFile) {
+        const path = "profiles/" + sessionUser.id + "/avatar-" + safeFileName(avatarFile.name);
+        await uploadMedia(PROFILE_BUCKET, path, avatarFile);
+        changes.avatar_path = path;
+      }
+      if (vehicleFile) {
+        const path = "profiles/" + sessionUser.id + "/vehicle-" + safeFileName(vehicleFile.name);
+        await uploadMedia(PROFILE_BUCKET, path, vehicleFile);
+        changes.vehicle_image_path = path;
+      }
       await rest("profiles", "PATCH", "?id=eq." + encodeURIComponent(profile.id), changes);
       profile = { ...profile, ...changes };
+      avatarFile = null;
+      vehicleFile = null;
+      $("avatarFile").value = "";
+      $("vehicleFile").value = "";
+      await Promise.all([
+        setProfileImage($("avatarPreview"), profile.avatar_path),
+        setProfileImage($("vehiclePreview"), profile.vehicle_image_path)
+      ]);
       $("welcome").textContent = "Hola, " + (profile.name || sessionUser.email);
       message("profileMessage", "Perfil guardado.", "success");
     } catch (error) {
@@ -558,10 +738,12 @@
 
   window.acceptTrip = async id => {
     try {
-      await rest("trip_requests", "PATCH", "?id=eq." + encodeURIComponent(id), {
+      const updated = await rest("trip_requests", "PATCH",
+        "?id=eq." + encodeURIComponent(id) + "&status=eq.pendiente", {
         status: "en_camino",
         conductor_id: sessionUser.id
       });
+      if (!updated.length) throw new Error("Ese viaje ya fue aceptado por otro conductor.");
       loadConductorTrips();
       loadTrips();
     } catch (error) {
@@ -571,20 +753,35 @@
 
   async function loadAdminProfiles() {
     try {
-      const profiles = await rest("profiles", "GET", "?select=*&approved=eq.false&order=updated_at.desc");
-      $("pendingCount").textContent = profiles.length + " pendientes";
-      $("adminProfiles").innerHTML = profiles.map(person => `
+      const profiles = await rest("profiles", "GET", "?select=*&order=updated_at.desc&limit=100");
+      const pendingCount = profiles.filter(person => !person.approved).length;
+      $("pendingCount").textContent = pendingCount + " pendientes";
+      const profileCards = await Promise.all(profiles.map(async person => {
+        const [avatarUrl, vehicleUrl] = await Promise.all([
+          signedProfileUrl(person.avatar_path).catch(() => ""),
+          signedProfileUrl(person.vehicle_image_path).catch(() => "")
+        ]);
+        return `
         <div class="trip">
           <div class="profile-row">
-            <span class="avatar">${escapeHtml((person.name || person.id).slice(0, 1).toUpperCase())}</span>
+            ${avatarUrl
+              ? `<img class="avatar" src="${escapeHtml(avatarUrl)}" alt="">`
+              : `<span class="avatar">${escapeHtml((person.name || person.id).slice(0, 1).toUpperCase())}</span>`}
             <div><b>${escapeHtml(person.name || "Sin nombre")}</b><br><span class="count">${escapeHtml(person.role)}</span></div>
           </div>
+          ${person.role === "conductor" ? `
+            <p class="trip-meta">Placa: ${escapeHtml(person.vehicle_plate || "No registrada")}</p>
+            ${vehicleUrl ? `<img class="photo-preview" src="${escapeHtml(vehicleUrl)}" alt="Vehículo de ${escapeHtml(person.name || "conductor")}">` : ""}
+          ` : ""}
           <div class="actions">
-            <button class="button" onclick="approveProfile('${person.id}', true)">Aprobar</button>
-            <button class="button secondary" onclick="approveProfile('${person.id}', false)">Mantener pendiente</button>
+            ${person.approved
+              ? '<span class="status en_camino">Aprobado</span>'
+              : `<button class="button" onclick="approveProfile('${person.id}', true)">Aprobar</button>`}
           </div>
         </div>
-      `).join("") || '<p class="empty">No hay usuarios pendientes.</p>';
+      `;
+      }));
+      $("adminProfiles").innerHTML = profileCards.join("") || '<p class="empty">No hay usuarios pendientes.</p>';
     } catch (error) {
       $("adminProfiles").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
     }
@@ -592,10 +789,104 @@
 
   window.approveProfile = async (id, approved) => {
     try {
-      await rest("profiles", "PATCH", "?id=eq." + encodeURIComponent(id), { approved });
+      await api("/rest/v1/rpc/admin_set_profile_approval", {
+        method: "POST",
+        body: JSON.stringify({ target_profile_id: id, is_approved: approved })
+      });
       loadAdminProfiles();
     } catch (error) {
       alert(error.message);
+    }
+  };
+
+  function renderGalleryFile(container, item) {
+    if (item.media_type.startsWith("image/")) {
+      container.innerHTML = `<a href="${escapeHtml(mediaUrl(item.object_path))}" target="_blank" rel="noopener">
+        <img class="gallery-preview" src="${escapeHtml(mediaUrl(item.object_path))}" alt="${escapeHtml(item.title)}">
+      </a>`;
+    } else {
+      container.innerHTML = `<div class="gallery-document">📄
+        <a href="${escapeHtml(mediaUrl(item.object_path))}" target="_blank" rel="noopener">Abrir ${escapeHtml(item.title)}</a>
+      </div>`;
+    }
+  }
+
+  async function loadFeaturedGallery() {
+    try {
+      const items = await rest("home_gallery", "GET", "?select=*&selected=eq.true&limit=1");
+      const item = items[0];
+      if (!item) {
+        $("featuredGallery").classList.add("hidden");
+        return;
+      }
+      $("featuredTitle").textContent = item.title;
+      renderGalleryFile($("featuredFile"), item);
+      $("featuredGallery").classList.remove("hidden");
+    } catch (error) {
+      $("featuredGallery").classList.add("hidden");
+      console.error("No se pudo cargar el archivo destacado:", error);
+    }
+  }
+
+  $("uploadGalleryFile").onclick = async () => {
+    const file = $("galleryFile").files[0];
+    const title = $("galleryTitle").value.trim() || file?.name || "";
+    if (!file) return message("galleryMessage", "Selecciona un archivo para agregar.", "error");
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"].includes(file.type)) {
+      return message("galleryMessage", "Solo se permiten imágenes o documentos PDF.", "error");
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return message("galleryMessage", "El archivo no puede superar 10 MB.", "error");
+    }
+    $("uploadGalleryFile").disabled = true;
+    try {
+      const path = "gallery/" + crypto.randomUUID() + "-" + safeFileName(file.name);
+      await uploadMedia(GALLERY_BUCKET, path, file);
+      await rest("home_gallery", "POST", "", {
+        title,
+        object_path: path,
+        media_type: file.type,
+        selected: false,
+        created_by: sessionUser.id
+      });
+      $("galleryFile").value = "";
+      $("galleryTitle").value = "";
+      message("galleryMessage", "Archivo agregado. Elige “Mostrar en Inicio” para publicarlo.", "success");
+      loadGalleryItems();
+    } catch (error) {
+      message("galleryMessage", error.message, "error");
+    } finally {
+      $("uploadGalleryFile").disabled = false;
+    }
+  };
+
+  async function loadGalleryItems() {
+    try {
+      const items = await rest("home_gallery", "GET", "?select=*&order=created_at.desc");
+      $("galleryItems").innerHTML = items.map(item => `
+        <div class="trip">
+          <b>${escapeHtml(item.title)}</b>
+          <span class="status ${item.selected ? "en_camino" : ""}">${item.selected ? "Visible en Inicio" : "En galería"}</span>
+          <div class="actions">
+            ${item.selected ? "" : `<button class="button" onclick="featureGalleryItem('${item.id}')">Mostrar en Inicio</button>`}
+          </div>
+        </div>
+      `).join("") || '<p class="empty">Todavía no hay archivos.</p>';
+    } catch (error) {
+      $("galleryItems").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+    }
+  }
+
+  window.featureGalleryItem = async id => {
+    try {
+      await api("/rest/v1/rpc/set_featured_gallery_item", {
+        method: "POST",
+        body: JSON.stringify({ target_item_id: id })
+      });
+      await Promise.all([loadGalleryItems(), loadFeaturedGallery()]);
+      message("galleryMessage", "Archivo publicado en Inicio.", "success");
+    } catch (error) {
+      message("galleryMessage", error.message, "error");
     }
   };
 
