@@ -250,8 +250,11 @@ grant update (name, phone, whatsapp, avatar_path, vehicle_image_path, vehicle_pl
 on public.profiles to authenticated;
 
 drop policy if exists "Passengers manage own requests" on public.trip_requests;
+drop policy if exists "Passengers read own requests" on public.trip_requests;
+drop policy if exists "Passengers create own requests" on public.trip_requests;
 drop policy if exists "Approved conductors read pending requests" on public.trip_requests;
 drop policy if exists "Approved conductors accept pending requests" on public.trip_requests;
+drop policy if exists "Admin manages requests" on public.trip_requests;
 create policy "Passengers read own requests"
 on public.trip_requests for select
 to authenticated
