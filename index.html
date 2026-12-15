@@ -305,7 +305,7 @@
           <div class="section-title"><h2>Galería de inicio</h2></div>
           <p class="count">Sube imágenes o PDF y elige cuál se verá al abrir Inicio.</p>
           <label>Nombre del archivo<input id="galleryTitle" maxlength="80" placeholder="Ej. Horarios de transporte"></label>
-          <label>Archivo (imagen o PDF, máximo 10 MB)
+          <label>Archivo (imagen o PDF, máximo 3 MB)
             <input id="galleryFile" class="file-input" type="file" accept="image/*,application/pdf">
           </label>
           <button id="uploadGalleryFile" class="button">Agregar a la galería</button>
@@ -812,12 +812,14 @@
 
   function renderGalleryFile(container, item) {
     if (item.media_type.startsWith("image/")) {
-      container.innerHTML = `<a href="${escapeHtml(mediaUrl(item.object_path))}" target="_blank" rel="noopener">
-        <img class="gallery-preview" src="${escapeHtml(mediaUrl(item.object_path))}" alt="${escapeHtml(item.title)}">
+      const source = item.data_url || mediaUrl(item.object_path);
+      container.innerHTML = `<a href="${escapeHtml(source)}" target="_blank" rel="noopener">
+        <img class="gallery-preview" src="${escapeHtml(source)}" alt="${escapeHtml(item.title)}">
       </a>`;
     } else {
+      const source = item.data_url || mediaUrl(item.object_path);
       container.innerHTML = `<div class="gallery-document">📄
-        <a href="${escapeHtml(mediaUrl(item.object_path))}" target="_blank" rel="noopener">Abrir ${escapeHtml(item.title)}</a>
+        <a href="${escapeHtml(source)}" target="_blank" rel="noopener">Abrir ${escapeHtml(item.title)}</a>
       </div>`;
     }
   }
@@ -851,18 +853,23 @@
     if (!["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"].includes(file.type)) {
       return message("galleryMessage", "Solo se permiten imágenes o documentos PDF.", "error");
     }
-    if (file.size > 10 * 1024 * 1024) {
-      return message("galleryMessage", "El archivo no puede superar 10 MB.", "error");
+    if (file.size > 3 * 1024 * 1024) {
+      return message("galleryMessage", "Para guardar el archivo sin Storage, no debe superar 3 MB.", "error");
     }
     $("uploadGalleryFile").disabled = true;
-    let uploadStage = "subir el archivo al almacenamiento";
+    let uploadStage = "leer el archivo";
     try {
-      const path = "gallery/" + crypto.randomUUID() + "-" + safeFileName(file.name);
-      await uploadMedia(GALLERY_BUCKET, path, file);
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
+        reader.readAsDataURL(file);
+      });
       uploadStage = "guardar el archivo en la galería";
       await rest("home_gallery", "POST", "", {
         title,
-        object_path: path,
+        object_path: "embedded",
+        data_url: dataUrl,
         media_type: file.type,
         selected: false,
         created_by: sessionUser.id

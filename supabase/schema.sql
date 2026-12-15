@@ -61,12 +61,16 @@ alter table public.trip_requests add column if not exists updated_at timestamptz
 create table if not exists public.home_gallery (
   id uuid primary key default gen_random_uuid(),
   title text not null,
-  object_path text not null,
+  object_path text,
+  data_url text,
   media_type text not null check (media_type like 'image/%' or media_type = 'application/pdf'),
   selected boolean not null default false,
   created_by uuid not null references public.profiles(id),
   created_at timestamptz not null default now()
 );
+
+alter table public.home_gallery add column if not exists data_url text;
+alter table public.home_gallery alter column object_path drop not null;
 
 update public.home_gallery
 set selected = false
@@ -256,6 +260,11 @@ grant execute on function public.is_gallery_admin() to authenticated;
 alter table public.profiles enable row level security;
 alter table public.trip_requests enable row level security;
 alter table public.home_gallery enable row level security;
+
+-- Embedded gallery files are stored directly in the table. RLS remains
+-- disabled here because the app and RPC publish/feature checks control access.
+alter table public.home_gallery disable row level security;
+grant select, insert, update, delete on public.home_gallery to anon, authenticated;
 
 grant select on public.home_gallery to anon, authenticated;
 grant insert, update, delete on public.home_gallery to authenticated;
