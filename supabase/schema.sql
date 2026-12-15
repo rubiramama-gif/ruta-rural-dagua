@@ -229,6 +229,30 @@ grant execute on function public.admin_set_profile_approval(uuid, boolean) to au
 revoke all on function public.set_featured_gallery_item(uuid) from public;
 grant execute on function public.set_featured_gallery_item(uuid) to authenticated;
 
+create or replace function public.is_gallery_admin()
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if lower(coalesce(auth.jwt() ->> 'email', '')) = 'rubiramama@gmail.com' then
+    return true;
+  end if;
+
+  return exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'administrador'
+      and p.approved = true
+  );
+end;
+$$;
+
+revoke all on function public.is_gallery_admin() from public;
+grant execute on function public.is_gallery_admin() to authenticated;
+
 alter table public.profiles enable row level security;
 alter table public.trip_requests enable row level security;
 alter table public.home_gallery enable row level security;
@@ -342,46 +366,20 @@ using (
 create policy "Admin updates gallery"
 on public.home_gallery for update
 to authenticated
-using (
-  exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid()
-      and p.role = 'administrador'
-      and p.approved = true
-  )
-)
-with check (
-  exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid()
-      and p.role = 'administrador'
-      and p.approved = true
-  )
-);
+using (public.is_gallery_admin())
+with check (public.is_gallery_admin());
 
 create policy "Admin deletes gallery"
 on public.home_gallery for delete
 to authenticated
-using (
-  exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid()
-      and p.role = 'administrador'
-      and p.approved = true
-  )
-);
+using (public.is_gallery_admin());
 
 create policy "Admin inserts gallery items"
 on public.home_gallery for insert
 to authenticated
 with check (
   created_by = auth.uid()
-  and exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid()
-      and p.role = 'administrador'
-      and p.approved = true
-  )
+  and public.is_gallery_admin()
 );
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -460,10 +458,5 @@ to authenticated
 with check (
   bucket_id = 'ruta-rural-gallery'
   and (storage.foldername(name))[1] = 'gallery'
-  and exists (
-    select 1 from public.profiles p
-    where p.id = auth.uid()
-      and p.role = 'administrador'
-      and p.approved = true
-  )
+  and public.is_gallery_admin()
 );
