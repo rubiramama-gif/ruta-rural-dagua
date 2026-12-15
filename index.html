@@ -67,6 +67,8 @@
     .auth-card { max-width: 440px; margin: 28px auto 0; }
     .auth-card h1 { margin: 0 0 6px; font-size: 28px; }
     .auth-card .subtitle { margin: 0 0 18px; color: var(--muted); }
+    .auth-featured { margin: 18px 0; padding: 14px; border-radius: 14px; background: var(--green-light); }
+    .auth-featured h2 { margin: 0; font-size: 17px; }
     .hero {
       border: 0;
       background: linear-gradient(135deg, var(--green), #277256);
@@ -239,6 +241,10 @@
     <section id="auth" class="card auth-card hidden">
       <h1>Bienvenido</h1>
       <p class="subtitle">Conectamos pasajeros y conductores rurales.</p>
+      <div id="authFeaturedGallery" class="auth-featured hidden">
+        <h2 id="authFeaturedTitle"></h2>
+        <div id="authFeaturedFile"></div>
+      </div>
       <form id="authForm" autocomplete="on">
       <label>Correo<input id="email" type="email" autocomplete="email"></label>
       <label>Contraseña<input id="password" type="password" minlength="6" autocomplete="current-password"></label>
@@ -552,6 +558,7 @@
     if (!session?.access_token) {
       $("auth").classList.remove("hidden");
       $("app").classList.add("hidden");
+      loadFeaturedGallery();
       return;
     }
 
@@ -817,13 +824,18 @@
       const item = items[0];
       if (!item) {
         $("featuredGallery").classList.add("hidden");
+        $("authFeaturedGallery").classList.add("hidden");
         return;
       }
       $("featuredTitle").textContent = item.title;
       renderGalleryFile($("featuredFile"), item);
       $("featuredGallery").classList.remove("hidden");
+      $("authFeaturedTitle").textContent = item.title;
+      renderGalleryFile($("authFeaturedFile"), item);
+      $("authFeaturedGallery").classList.remove("hidden");
     } catch (error) {
       $("featuredGallery").classList.add("hidden");
+      $("authFeaturedGallery").classList.add("hidden");
       console.error("No se pudo cargar el archivo destacado:", error);
     }
   }
