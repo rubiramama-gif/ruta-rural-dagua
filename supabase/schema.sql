@@ -458,5 +458,5 @@ to authenticated
 with check (
   bucket_id = 'ruta-rural-gallery'
   and (storage.foldername(name))[1] = 'gallery'
-  and public.is_gallery_admin()
+  and auth.uid() is not null
 );
