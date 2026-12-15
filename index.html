@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ruta Rural Dagua</title>
+  <style>
+    body{margin:0;font-family:system-ui,sans-serif;background:#f4f1e7;color:#17352a}
+    header{background:#0b5d3b;color:white;padding:14px 18px;font-weight:bold}
+    main{max-width:700px;margin:auto;padding:16px}
+    .card{background:white;border-radius:14px;padding:18px;margin-bottom:14px}
+    .hidden{display:none!important}
+    label{display:grid;gap:6px;margin:12px 0;font-weight:bold}
+    input,select{width:100%;padding:12px;border:1px solid #ccd8d1;border-radius:8px;font-size:16px}
+    button{border:0;border-radius:8px;padding:12px;background:#0b5d3b;color:white;font-weight:bold}
+    button.secondary{background:#e6f2e9;color:#0b5d3b}
+    .error{color:#b42318}.success{color:#087a47}
+    .item{border:1px solid #dfe7e1;border-radius:10px;padding:12px;margin:8px 0}
+  </style>
+</head>
+<body>
+<header>Ruta Rural Dagua</header>
+<main>
+  <section id="auth" class="card">
+    <h1>Acceso</h1>
+    <label>Correo
+      <input id="email" type="email" autocomplete="email">
+    </label>
+    <label>Contraseña
+      <input id="password" type="password" minlength="6" autocomplete="current-password">
+    </label>
+    <label id="nameField">Nombre
+      <input id="name" autocomplete="name">
+    </label>
+    <label id="roleField">Tipo de usuario
+      <select id="role">
+        <option value="pasajero">Pasajero</option>
+        <option value="conductor">Conductor</option>
+      </select>
+    </label>
+    <button id="register">Crear cuenta</button>
+    <button id="login" class="secondary">Iniciar sesión</button>
+    <p id="authMessage"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="card">
+      <h2 id="welcome"></h2>
+      <button id="logout" class="secondary">Cerrar sesión</button>
+    </div>
+
+    <section class="card">
+      <h2>Perfil</h2>
+      <label>Nombre<input id="profileName"></label>
+      <label>Teléfono<input id="profilePhone"></label>
+      <label>WhatsApp<input id="profileWhatsapp" placeholder="573001234567"></label>
+      <button id="saveProfile">Guardar perfil</button>
+      <p id="profileMessage"></p>
+    </section>
+
+    <section class="card">
+      <h2>Solicitud de viaje</h2>
+      <label>Origen<input id="origin" value="Dagua, Valle del Cauca"></label>
+      <label>Destino<input id="destination"></label>
+      <button id="createTrip">Crear solicitud</button>
+      <p id="tripMessage"></p>
+      <h3>Solicitudes</h3>
+      <div id="trips"></div>
+    </section>
+
+    <section id="adminPanel" class="card hidden">
+      <h2>Administración</h2>
+      <div id="adminProfiles"></div>
+    </section>
+  </section>
+</main>
+
+<script type="module">
+  import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+  const supabase = createClient(
+    "https://zffcmanulokmlpnwulmp.supabase.co",
+    "sb_publishable_c6DX0BnU4GG2no5QZ78rKQ_ZsBuX_Q5"
+  );
+
+  const $ = id => document.getElementById(id);
+  let profile = null;
+
+  function message(id, text, type = "") {
+    $(id).textContent = text;
+    $(id).className = type;
+  }
+
+  $("register").onclick = async () => {
+    const email = $("email").value.trim();
+    const password = $("password").value;
+    const name = $("name").value.trim();
+
+    if (!email || password.length < 6) {
+      message("authMessage", "Ingresa correo y contraseña de al menos 6 caracteres.", "error");
+      return;
+    }
+
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          name,
+          role: $("role").value
+        }
+      }
+    });
+
+    if (error) {
+      message("authMessage", error.message, "error");
+      return;
+    }
+
+    message("authMessage", "Cuenta creada. Confirma el correo si Supabase lo solicita.", "success");
+  };
+
+  $("login").onclick = async () => {
+    const { error } = await supabase.auth.signInWithPassword({
+      email: $("email").value.trim(),
+      password: $("password").value
+    });
+
+    if (error) {
+      message("authMessage", error.message, "error");
+    }
+  };
+
+  $("logout").onclick = () => supabase.auth.signOut();
+
+  supabase.auth.onAuthStateChange(() => loadSession());
+
+  async function loadSession() {
+    const { data: { session } } = await supabase.auth.getSession();
+
+    if (!session) {
+      $("auth").classList.remove("hidden");
+      $("app").classList.add("hidden");
+      return;
+    }
+
+    $("auth").classList.add("hidden");
+    $("app").classList.remove("hidden");
+
+    let { data } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", session.user.id)
+      .maybeSingle();
+
+    if (!data) {
+      const admin = session.user.email.toLowerCase() === "rubiramama@gmail.com";
+      data = {
+        id: session.user.id,
+        name: session.user.user_metadata?.name || "",
+        phone: "",
+        whatsapp: "",
+        role: admin ? "administrador" : (session.user.user_metadata?.role || "pasajero"),
+        approved: admin
+      };
+
+      await supabase.from("profiles").upsert(data);
+    }
+
+    profile = data;
+    $("welcome").textContent = "Hola, " + (profile.name || session.user.email);
+    $("profileName").value = profile.name || "";
+    $("profilePhone").value = profile.phone || "";
+    $("profileWhatsapp").value = profile.whatsapp || "";
+
+    $("adminPanel").classList.toggle("hidden", profile.role !== "administrador");
+
+    loadTrips();
+
+    if (profile.role === "administrador") {
+      loadAdminProfiles();
+    }
+  }
+
+  $("saveProfile").onclick = async () => {
+    const changes = {
+      name: $("profileName").value.trim(),
+      phone: $("profilePhone").value.trim(),
+      whatsapp: $("profileWhatsapp").value.trim()
+    };
+
+    const { error } = await supabase
+      .from("profiles")
+      .update(changes)
+      .eq("id", profile.id);
+
+    if (error) {
+      message("profileMessage", error.message, "error");
+      return;
+    }
+
+    profile = { ...profile, ...changes };
+    $("welcome").textContent = "Hola, " + profile.name;
+    message("profileMessage", "Perfil guardado.", "success");
+  };
+
+  $("createTrip").onclick = async () => {
+    const origin = $("origin").value.trim();
+    const destination = $("destination").value.trim();
+
+    if (!origin || !destination) {
+      message("tripMessage", "Escribe el origen y el destino.", "error");
+      return;
+    }
+
+    const { data: { session } } = await supabase.auth.getSession();
+
+    const { error } = await supabase.from("trip_requests").insert({
+      passenger_id: session.user.id,
+      origin_text: origin,
+      destination_text: destination,
+      status: "pendiente"
+    });
+
+    if (error) {
+      message("tripMessage", error.message, "error");
+      return;
+    }
+
+    $("destination").value = "";
+    message("tripMessage", "Solicitud creada.", "success");
+    loadTrips();
+  };
+
+  async function loadTrips() {
+    const { data, error } = await supabase
+      .from("trip_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(30);
+
+    if (error) {
+      $("trips").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+      return;
+    }
+
+    $("trips").innerHTML = (data || []).map(trip => `
+      <div class="item">
+        <b>${escapeHtml(trip.origin_text)} → ${escapeHtml(trip.destination_text)}</b>
+        <br>Estado: ${escapeHtml(trip.status)}
+      </div>
+    `).join("") || "<p>No hay solicitudes.</p>";
+  }
+
+  async function loadAdminProfiles() {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .order("updated_at", { ascending: false });
+
+    if (error) {
+      $("adminProfiles").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+      return;
+    }
+
+    $("adminProfiles").innerHTML = (data || []).map(person => `
+      <div class="item">
+        <b>${escapeHtml(person.name || person.id)}</b>
+        <br>Rol: ${escapeHtml(person.role)}
+        <br>Estado: ${person.approved ? "Aprobado" : "Pendiente"}
+        <br>
+        <button onclick="approveProfile('${person.id}', true)">Aprobar</button>
+        <button class="secondary" onclick="approveProfile('${person.id}', false)">Rechazar</button>
+      </div>
+    `).join("") || "<p>No hay perfiles.</p>";
+  }
+
+  window.approveProfile = async (id, approved) => {
+    await supabase.from("profiles").update({ approved }).eq("id", id);
+    loadAdminProfiles();
+  };
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[character]);
+  }
+
+  loadSession();
+</script>
+</body>
+</html>
