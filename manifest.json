@@ -1,0 +1,17 @@
+{
+  "name": "Ruta Rural Dagua",
+  "short_name": "Ruta Rural",
+  "description": "Solicita y ofrece viajes rurales en Dagua",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f4ea",
+  "theme_color": "#174f3a",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
