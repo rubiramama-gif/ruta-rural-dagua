@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruta Rural Dagua</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f2e8;color:#17352a;font-family:system-ui,sans-serif}
+header{display:flex;justify-content:space-between;background:#0b5d3b;color:white;padding:16px}
+main{max-width:650px;margin:auto;padding:18px}.card{background:white;border-radius:16px;padding:18px}
+.hidden{display:none!important}label{display:grid;gap:6px;margin:12px 0;font-weight:bold}
+input{width:100%;border:1px solid #ccd8d1;border-radius:9px;padding:13px;font-size:16px}
+button{border:0;border-radius:10px;padding:13px;background:#0b5d3b;color:white;font-weight:bold;cursor:pointer}
+.roles{display:grid;grid-template-columns:1fr 1fr;gap:10px}.roles button{background:white;color:#17352a;border:2px solid #ccd8d1}
+.roles button.selected{border-color:#0b5d3b;background:#edf7ef}.primary{width:100%}.secondary{background:#e7f3e9;color:#0b5d3b}
+.location-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}
+.location-row label{margin:0}#mapa{height:340px;border-radius:14px;margin:14px 0;border:1px solid #d5dfd8}
+.item{background:white;border-radius:12px;padding:14px;margin:10px 0;border:1px solid #dfe7e1}
+.item button{margin-top:8px;background:#e7f3e9;color:#0b5d3b}.item.seleccionado{border:2px solid #0b5d3b}
+.nota{background:#edf4ee;padding:10px;border-radius:10px;font-size:.9rem}#estado{min-height:1.5em}
+@media(max-width:420px){.location-row{grid-template-columns:1fr}#mapa{height:300px}}
+</style>
+</head>
+<body>
+<header><b>Ruta Rural</b><span>Dagua · Valle</span></header>
+<main>
+<section id="registro" class="card">
+<h1>Conecta tu viaje</h1><p>Pasajeros y conductores rurales.</p>
+<div class="roles">
+<button type="button" data-role="pasajero">Soy pasajero</button>
+<button type="button" data-role="conductor">Soy conductor</button>
+</div>
+<label>Nombre<input id="nombre" placeholder="Tu nombre"></label>
+<label>Teléfono<input id="telefono" inputmode="tel" placeholder="300 000 0000"></label>
+<button id="entrar" class="primary">Continuar</button>
+</section>
+
+<section id="pasajero" class="hidden">
+<h2>Busca un vehículo</h2>
+<div class="location-row">
+<label>Dirección de recogida<input id="origen" value="Dagua, Valle del Cauca"></label>
+<button id="usarGps" type="button" class="secondary">Usar mi GPS</button>
+</div>
+<label>Destino<input id="destino" placeholder="Ejemplo: El Naranjal"></label>
+<button id="buscar" class="primary">Buscar vehículos cercanos</button>
+<p id="estado">Escribe una dirección o comparte tu ubicación GPS.</p>
+<div id="mapa"></div>
+<p class="nota">Los vehículos son una demostración. No representan conductores reales en tiempo real.</p>
+<h3>Vehículos disponibles</h3>
+<div id="conductores"></div>
+</section>
+
+<section id="conductor" class="hidden">
+<h2>Solicitudes cercanas</h2>
+<div class="item"><b>María Gómez</b><p>Plaza de Dagua → El Naranjal</p><p>COP 18.000</p><button onclick="alert('Viaje aceptado (demostración)')">Aceptar viaje</button></div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+let rol="", mapa, puntoUsuario=null, marcadorUsuario=null;
+const dagua=[3.656,-76.692];
+const vehiculos=[
+{nombre:"Carlos Pérez",tipo:"Moto 4×4",distancia:"4 km",rating:"4.9",coords:[3.660,-76.697]},
+{nombre:"María Torres",tipo:"Vehículo rural",distancia:"6 km",rating:"4.8",coords:[3.650,-76.686]},
+{nombre:"Andrés Lozano",tipo:"Camioneta",distancia:"9 km",rating:"4.7",coords:[3.665,-76.681]}
+];
+const $=s=>document.querySelector(s);
+
+document.querySelectorAll("[data-role]").forEach(b=>{
+b.onclick=()=>{
+rol=b.dataset.role;
+document.querySelectorAll("[data-role]").forEach(x=>x.classList.remove("selected"));
+b.classList.add("selected");
+};
+});
+
+function iniciarMapa(){
+if(mapa)return;
+mapa=L.map("mapa").setView(dagua,13);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap"}).addTo(mapa);
+vehiculos.forEach((v,i)=>{
+L.marker(v.coords).addTo(mapa).bindPopup(`<b>${v.nombre}</b><br>${v.tipo} · ★ ${v.rating}<br><button onclick="solicitar(${i})">Seleccionar</button>`);
+});
+pintarLista();
+setTimeout(()=>mapa.invalidateSize(),100);
+}
+
+function pintarLista(){
+$("#conductores").innerHTML=vehiculos.map((v,i)=>`
+<article class="item" id="vehiculo-${i}">
+<b>${v.nombre}</b>
+<p>${v.tipo} · ${v.distancia} · ★ ${v.rating}</p>
+<button onclick="solicitar(${i})">Seleccionar y solicitar viaje</button>
+</article>`).join("");
+}
+
+window.solicitar=i=>{
+const v=vehiculos[i];
+const destino=$("#destino").value.trim();
+document.querySelectorAll(".item").forEach(x=>x.classList.remove("seleccionado"));
+$("#vehiculo-"+i)?.classList.add("seleccionado");
+alert(`Seleccionaste a ${v.nombre}.${destino?" Destino: "+destino:""}\nSolicitud de demostración: no se notificó a un conductor real.`);
+};
+
+$("#entrar").onclick=()=>{
+const nombre=$("#nombre").value.trim();
+if(!rol){alert("Selecciona pasajero o conductor.");return}
+if(!nombre){$("#nombre").focus();alert("Escribe tu nombre.");return}
+$("#registro").classList.add("hidden");
+$("#"+rol).classList.remove("hidden");
+if(rol==="pasajero"){iniciarMapa();setTimeout(()=>mapa.invalidateSize(),100)}
+};
+
+$("#usarGps").onclick=()=>{
+if(!navigator.geolocation){$("#estado").textContent="Este navegador no admite GPS. Escribe una dirección.";return}
+$("#estado").textContent="Solicitando permiso de ubicación...";
+navigator.geolocation.getCurrentPosition(pos=>{
+puntoUsuario=[pos.coords.latitude,pos.coords.longitude];
+if(marcadorUsuario)mapa.removeLayer(marcadorUsuario);
+marcadorUsuario=L.circleMarker(puntoUsuario,{radius:9,color:"#155eef",fillColor:"#6ea8fe",fillOpacity:1}).addTo(mapa).bindPopup("Tu ubicación").openPopup();
+mapa.setView(puntoUsuario,14);
+$("#origen").value="Mi ubicación GPS";
+$("#estado").textContent="Ubicación GPS obtenida.";
+},()=>{
+$("#estado").textContent="No se pudo obtener GPS. Puedes escribir la dirección de recogida.";
+},{enableHighAccuracy:true,timeout:12000,maximumAge:60000});
+};
+
+$("#buscar").onclick=async()=>{
+const origen=$("#origen").value.trim();
+const destino=$("#destino").value.trim();
+if(!origen){$("#origen").focus();$("#estado").textContent="Escribe el lugar de recogida.";return}
+if(!destino){$("#destino").focus();$("#estado").textContent="Escribe el destino.";return}
+try{
+if(!puntoUsuario||origen!=="Mi ubicación GPS"){
+$("#estado").textContent="Buscando la dirección...";
+const url=`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(origen+", Dagua, Valle del Cauca, Colombia")}`;
+const r=await fetch(url,{headers:{Accept:"application/json"}});
+const datos=await r.json();
+if(!datos.length){throw Error("No encontramos esa dirección. Usa el GPS o prueba con un barrio cercano.");}
+puntoUsuario=[Number(datos[0].lat),Number(datos[0].lon)];
+if(marcadorUsuario)mapa.removeLayer(marcadorUsuario);
+marcadorUsuario=L.circleMarker(puntoUsuario,{radius:9,color:"#155eef",fillColor:"#6ea8fe",fillOpacity:1}).addTo(mapa).bindPopup("Punto de recogida");
+mapa.setView(puntoUsuario,14);
+}
+$("#estado").textContent="Vehículos cercanos encontrados (demostración).";
+pintarLista();
+}catch(e){$("#estado").textContent=e.message;}
+};
+</script>
+</body>
+</html>
