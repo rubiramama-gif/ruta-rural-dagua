@@ -364,6 +364,8 @@
   const SUPABASE_URL = "https://zffcmanulokmlpnwulmp.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_c6DX0BnU4GG2no5QZ78rKQ_ZsBuX_Q5";
   const SESSION_KEY = "ruta-rural-session";
+  const LOCAL_GALLERY_KEY = "ruta-rural-home-gallery";
+  const LOCAL_FEATURE_KEY = "ruta-rural-featured-gallery-id";
   const PROFILE_BUCKET = "ruta-rural-profiles";
   const GALLERY_BUCKET = "ruta-rural-gallery";
   const $ = id => document.getElementById(id);
@@ -826,8 +828,9 @@
 
   async function loadFeaturedGallery() {
     try {
-      const items = await rest("home_gallery", "GET", "?select=*&selected=eq.true&limit=1");
-      const item = items[0];
+      const items = getLocalGallery();
+      const featuredId = localStorage.getItem(LOCAL_FEATURE_KEY);
+      const item = items.find(entry => entry.id === featuredId) || null;
       if (!item) {
         $("featuredGallery").classList.add("hidden");
         $("authFeaturedGallery").classList.add("hidden");
@@ -866,14 +869,18 @@
         reader.readAsDataURL(file);
       });
       uploadStage = "guardar el archivo en la galería";
-      await rest("home_gallery", "POST", "", {
+      const items = getLocalGallery();
+      const item = {
+        id: crypto.randomUUID(),
         title,
         object_path: "embedded",
         data_url: dataUrl,
         media_type: file.type,
         selected: false,
         created_by: sessionUser.id
-      });
+      };
+      items.unshift(item);
+      localStorage.setItem(LOCAL_GALLERY_KEY, JSON.stringify(items));
       $("galleryFile").value = "";
       $("galleryTitle").value = "";
       message("galleryMessage", "Archivo agregado. Elige “Mostrar en Inicio” para publicarlo.", "success");
@@ -887,13 +894,14 @@
 
   async function loadGalleryItems() {
     try {
-      const items = await rest("home_gallery", "GET", "?select=*&order=created_at.desc");
+      const items = getLocalGallery();
+      const featuredId = localStorage.getItem(LOCAL_FEATURE_KEY);
       $("galleryItems").innerHTML = items.map(item => `
         <div class="trip">
           <b>${escapeHtml(item.title)}</b>
-          <span class="status ${item.selected ? "en_camino" : ""}">${item.selected ? "Visible en Inicio" : "En galería"}</span>
+          <span class="status ${item.id === featuredId ? "en_camino" : ""}">${item.id === featuredId ? "Visible en Inicio" : "En galería"}</span>
           <div class="actions">
-            ${item.selected ? "" : `<button class="button" onclick="featureGalleryItem('${item.id}')">Mostrar en Inicio</button>`}
+            ${item.id === featuredId ? "" : `<button class="button" onclick="featureGalleryItem('${item.id}')">Mostrar en Inicio</button>`}
           </div>
         </div>
       `).join("") || '<p class="empty">Todavía no hay archivos.</p>';
@@ -902,12 +910,18 @@
     }
   }
 
+  function getLocalGallery() {
+    try {
+      const items = JSON.parse(localStorage.getItem(LOCAL_GALLERY_KEY) || "[]");
+      return Array.isArray(items) ? items : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   window.featureGalleryItem = async id => {
     try {
-      await api("/rest/v1/rpc/set_featured_gallery_item", {
-        method: "POST",
-        body: JSON.stringify({ target_item_id: id })
-      });
+      localStorage.setItem(LOCAL_FEATURE_KEY, id);
       await Promise.all([loadGalleryItems(), loadFeaturedGallery()]);
       message("galleryMessage", "Archivo publicado en Inicio.", "success");
     } catch (error) {
