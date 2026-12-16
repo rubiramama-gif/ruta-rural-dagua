@@ -27,7 +27,7 @@ on public.profiles for select
 to authenticated
 using (
   approved = true
-  and role in ('pasajero', 'conductor')
+  and role in ('pasajero', 'conductor', 'administrador')
 );
 
 drop policy if exists "Approved drivers read live locations" on public.driver_locations;

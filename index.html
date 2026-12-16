@@ -342,14 +342,17 @@
           <label>Destino<input id="destination" placeholder="Ej. Dagua, centro"></label>
           <button id="createTrip" class="button">Crear solicitud</button>
           <p id="tripMessage"></p>
-          <div class="section-title" style="margin-top:22px"><h2>Conductores disponibles</h2><span id="availableDriverCount" class="count"></span></div>
-          <p class="map-note">Activa la ubicación del teléfono del conductor para verlo en el mapa.</p>
-          <div id="passengerMap" class="map" role="application" aria-label="Mapa de conductores disponibles"></div>
-          <div id="availableDrivers"></div>
           <div id="selectedVehicle" class="hidden">
             <p id="selectedVehicleName" class="success"></p>
             <button id="requestSelectedVehicle" class="button">Solicitar este vehículo</button>
           </div>
+        </section>
+
+        <section class="card" id="availableVehicles">
+          <div class="section-title"><h2>Vehículos disponibles</h2><span id="availableDriverCount" class="count"></span></div>
+          <p class="map-note">Se muestran vehículos de conductores aprobados que están compartiendo su GPS.</p>
+          <div id="passengerMap" class="map" role="application" aria-label="Mapa de conductores disponibles"></div>
+          <div id="availableDrivers"></div>
           <p id="mapMessage" class="map-note"></p>
         </section>
 
@@ -507,7 +510,7 @@
   }
 
   function ensureMaps() {
-    if (profile?.role === "pasajero" && !$("passengerHome").classList.contains("hidden")) {
+    if (profile?.approved || profile?.role === "administrador") {
       passengerMap ||= initializeMap("passengerMap");
       if (passengerMap && !passengerDriverLayer) {
         passengerDriverLayer = L.layerGroup().addTo(passengerMap);
@@ -635,7 +638,7 @@
   }
 
   async function loadAvailableDrivers() {
-    if (profile?.role !== "pasajero" || !passengerMap) return;
+    if (!profile || !passengerMap) return;
     try {
       const drivers = await rest("profiles", "GET",
         "?select=id,name,whatsapp,vehicle_plate,vehicle_model,vehicle_image_path&role=eq.conductor&approved=eq.true&is_online=eq.true&limit=100");
@@ -677,7 +680,7 @@
         <p class="trip-meta">Conductor: ${escapeHtml(driver.name || "Conductor")} · Placa: ${escapeHtml(driver.vehicle_plate || "Sin placa")}</p>
         ${photo ? `<img class="photo-preview" src="${escapeHtml(photo)}" alt="Vehículo" onerror="this.remove()">` : ""}
         <div class="actions">
-          <button class="button secondary" onclick="selectDriver('${driver.id}')">${selected ? "Vehículo seleccionado" : "Seleccionar vehículo"}</button>
+          ${profile?.role === "pasajero" ? `<button class="button secondary" onclick="selectDriver('${driver.id}')">${selected ? "Vehículo seleccionado" : "Seleccionar vehículo"}</button>` : ""}
           ${contactButton(driver.whatsapp, "Hola, quisiera solicitar tu vehículo por Ruta Rural Dagua.")}
         </div>
       </article>`;
@@ -933,6 +936,7 @@
     $("passengerHome").classList.toggle("hidden", profile.role !== "pasajero");
     $("conductorHome").classList.toggle("hidden", profile.role !== "conductor");
     $("adminHome").classList.toggle("hidden", profile.role !== "administrador");
+    $("availableVehicles").classList.toggle("hidden", !approved);
     $("adminGallery").classList.toggle("hidden", profile.role !== "administrador");
     ensureMaps();
 
@@ -949,11 +953,9 @@
     }
 
     loadTrips();
-    if (profile.role === "pasajero") {
-      loadAvailableDrivers();
-      if (availabilityRefresh) clearInterval(availabilityRefresh);
-      availabilityRefresh = setInterval(loadAvailableDrivers, 10000);
-    }
+    loadAvailableDrivers();
+    if (availabilityRefresh) clearInterval(availabilityRefresh);
+    availabilityRefresh = setInterval(loadAvailableDrivers, 10000);
     if (profile.role === "conductor") {
       loadConductorTrips();
       $("toggleAvailability").textContent = profile.is_online
@@ -1314,6 +1316,12 @@
         button.addEventListener("click", () => window.featureGalleryItem(item.id));
         slide.append(button);
       }
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "button secondary";
+      deleteButton.type = "button";
+      deleteButton.textContent = "Eliminar archivo";
+      deleteButton.addEventListener("click", () => window.deleteGalleryItem(item.id));
+      slide.append(deleteButton);
     }
   }
 
@@ -1519,6 +1527,24 @@
       message("galleryMessage", "Archivo publicado en Inicio.", "success");
     } catch (error) {
       message("galleryMessage", error.message, "error");
+    }
+  };
+
+  window.deleteGalleryItem = async id => {
+    try {
+      const item = (await getLocalGallery()).find(entry => entry.id === id);
+      if (!item || !window.confirm(`¿Eliminar "${item.title}" de la galería?`)) return;
+      await galleryTransaction("readwrite", store => store.delete(id));
+      const objectUrl = galleryObjectUrls.get(id);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      galleryObjectUrls.delete(id);
+      if (localStorage.getItem(LOCAL_FEATURE_KEY) === id) {
+        localStorage.removeItem(LOCAL_FEATURE_KEY);
+      }
+      await Promise.all([loadGalleryItems(), loadFeaturedGallery()]);
+      message("galleryMessage", "Archivo eliminado de la galería.", "success");
+    } catch (error) {
+      message("galleryMessage", "No se pudo eliminar el archivo: " + error.message, "error");
     }
   };
 
