@@ -23,7 +23,9 @@ En la pantalla de acceso, inicia sesión con `rubiramama@gmail.com` y la contras
 
 ### Fotos y galería
 
-Vuelve a ejecutar `supabase/schema.sql` en el editor SQL de Supabase después de actualizar la app. El script es idempotente y configura los permisos de tabla y las políticas RLS de la galería, además de los campos y buckets para fotos de perfil/vehículo. Cada usuario puede cargar su foto; los conductores también registran placa e imagen del vehículo. Como administrador, entra en **Inicio > Galería de inicio**, carga una imagen o PDF y pulsa **Mostrar en Inicio**. El archivo elegido queda visible en la pantalla de inicio, incluso antes de iniciar sesión.
+Vuelve a ejecutar `supabase/schema.sql` en el editor SQL de Supabase después de actualizar la app. El script es idempotente y configura los campos y buckets para fotos de perfil/vehículo. Cada usuario puede cargar su foto; los conductores también registran placa e imagen del vehículo. La galería de inicio se administra desde **Inicio > Galería de inicio**.
+
+La galería de imágenes, videos y PDF se guarda en el navegador/dispositivo mediante IndexedDB y no se sincroniza entre dispositivos. Los videos MP4/WebM/OGG pueden pesar hasta 50 MB; imágenes y PDF, hasta 10 MB. En Inicio y en Administración se pueden revisar con vista previa y navegar con el carrusel.
 
 ## Ejecutar localmente
 

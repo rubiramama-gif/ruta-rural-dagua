@@ -167,11 +167,45 @@
     .gallery-preview {
       display: block;
       width: 100%;
-      max-height: 360px;
-      margin-top: 12px;
+      height: 260px;
       object-fit: contain;
+      background: #edf2ef;
+    }
+    .gallery-carousel { position: relative; }
+    .gallery-track {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
       border-radius: 14px;
       background: #edf2ef;
+    }
+    .gallery-track::-webkit-scrollbar { display: none; }
+    .gallery-slide {
+      flex: 0 0 100%;
+      min-width: 0;
+      scroll-snap-align: start;
+      overflow: hidden;
+      border: 1px solid #e1e8e4;
+      border-radius: 14px;
+      background: white;
+    }
+    .gallery-slide-title { margin: 12px; font-size: 15px; }
+    .carousel-controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-top: 10px;
+    }
+    .carousel-controls button {
+      width: 40px;
+      height: 40px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--green-light);
+      color: var(--green);
+      font-weight: 900;
     }
     .gallery-document {
       display: grid;
@@ -303,11 +337,12 @@
 
         <section class="card hidden" id="adminGallery">
           <div class="section-title"><h2>Galería de inicio</h2></div>
-          <p class="count">Sube imágenes o PDF y elige cuál se verá al abrir Inicio.</p>
+          <p class="count">Agrega imágenes, videos o PDF. Desliza el carrusel para revisar y destacar cada archivo.</p>
           <label>Nombre del archivo<input id="galleryTitle" maxlength="80" placeholder="Ej. Horarios de transporte"></label>
-          <label>Archivo (imagen o PDF, máximo 3 MB)
-            <input id="galleryFile" class="file-input" type="file" accept="image/*,application/pdf">
+          <label>Archivo (imagen/PDF máx. 10 MB; video MP4, WebM u OGG máx. 50 MB)
+            <input id="galleryFile" class="file-input" type="file" accept="image/*,video/mp4,video/webm,video/ogg,application/pdf">
           </label>
+          <div id="galleryUploadPreview" class="hidden"></div>
           <button id="uploadGalleryFile" class="button">Agregar a la galería</button>
           <p id="galleryMessage"></p>
           <div id="galleryItems"></div>
@@ -364,15 +399,19 @@
   const SUPABASE_URL = "https://zffcmanulokmlpnwulmp.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_c6DX0BnU4GG2no5QZ78rKQ_ZsBuX_Q5";
   const SESSION_KEY = "ruta-rural-session";
-  const LOCAL_GALLERY_KEY = "ruta-rural-home-gallery";
   const LOCAL_FEATURE_KEY = "ruta-rural-featured-gallery-id";
+  const GALLERY_DB_NAME = "ruta-rural-gallery";
+  const GALLERY_STORE_NAME = "media";
   const PROFILE_BUCKET = "ruta-rural-profiles";
-  const GALLERY_BUCKET = "ruta-rural-gallery";
   const $ = id => document.getElementById(id);
   let profile = null;
   let sessionUser = null;
   let avatarFile = null;
   let vehicleFile = null;
+  let galleryDbPromise = null;
+  let galleryMigrationPromise = null;
+  let uploadPreviewUrl = null;
+  const galleryObjectUrls = new Map();
 
   function message(id, text, type = "") {
     $(id).textContent = text;
@@ -433,11 +472,6 @@
     return api("/rest/v1/" + table + query, options);
   }
 
-  function mediaUrl(path) {
-    return SUPABASE_URL + "/storage/v1/object/public/" + GALLERY_BUCKET + "/" +
-      path.split("/").map(encodeURIComponent).join("/");
-  }
-
   function safeFileName(name) {
     return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-").slice(-100);
@@ -459,7 +493,7 @@
       const body = await response.json().catch(() => ({}));
       throw new Error(body.message || body.error || "No se pudo subir el archivo.");
     }
-    return mediaUrl(path);
+    return path;
   }
 
   async function signedProfileUrl(path) {
@@ -812,81 +846,302 @@
     }
   };
 
-  function renderGalleryFile(container, item) {
-    if (item.media_type.startsWith("image/")) {
-      const source = item.data_url || mediaUrl(item.object_path);
-      container.innerHTML = `<a href="${escapeHtml(source)}" target="_blank" rel="noopener">
-        <img class="gallery-preview" src="${escapeHtml(source)}" alt="${escapeHtml(item.title)}">
-      </a>`;
+  function openGalleryDatabase() {
+    if (!galleryDbPromise) {
+      galleryDbPromise = new Promise((resolve, reject) => {
+        const request = indexedDB.open(GALLERY_DB_NAME, 1);
+        request.onupgradeneeded = () => {
+          if (!request.result.objectStoreNames.contains(GALLERY_STORE_NAME)) {
+            request.result.createObjectStore(GALLERY_STORE_NAME, { keyPath: "id" });
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("No se pudo abrir la galería local."));
+      });
+    }
+    return galleryDbPromise;
+  }
+
+  async function galleryTransaction(mode, action) {
+    const database = await openGalleryDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(GALLERY_STORE_NAME, mode);
+      const request = action(transaction.objectStore(GALLERY_STORE_NAME));
+      let result;
+      request.onsuccess = () => { result = request.result; };
+      request.onerror = () => reject(request.error || new Error("No se pudo acceder a la galería."));
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(transaction.error || new Error("No se pudo guardar el archivo."));
+    });
+  }
+
+  async function getLocalGallery() {
+    if (!galleryMigrationPromise) galleryMigrationPromise = migrateLegacyGallery();
+    await galleryMigrationPromise;
+    const items = await galleryTransaction("readonly", store => store.getAll());
+    const featuredId = localStorage.getItem(LOCAL_FEATURE_KEY);
+    return items.sort((first, second) => second.createdAt - first.createdAt)
+      .map(item => ({ ...item, selected: item.id === featuredId }));
+  }
+
+  async function migrateLegacyGallery() {
+    const legacy = localStorage.getItem("ruta-rural-home-gallery");
+    if (!legacy) return;
+    const oldItems = JSON.parse(legacy);
+    if (!Array.isArray(oldItems)) throw new Error("La galería guardada anteriormente no tiene un formato válido.");
+    const database = await openGalleryDatabase();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(GALLERY_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(GALLERY_STORE_NAME);
+      oldItems.forEach(item => {
+        let blob = item.blob;
+        if (!blob && item.data_url) {
+          const [metadata, encoded] = item.data_url.split(",");
+          const mime = metadata.match(/data:([^;]+)/)?.[1] || item.media_type;
+          const binary = atob(encoded);
+          const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+          blob = new Blob([bytes], { type: mime });
+        }
+        store.put({
+          id: item.id || crypto.randomUUID(),
+          title: item.title || "Archivo de galería",
+          media_type: item.media_type || blob?.type || "application/octet-stream",
+          blob,
+          createdAt: item.createdAt || Date.now()
+        });
+      });
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error("No se pudo migrar la galería anterior."));
+      transaction.onabort = () => reject(transaction.error || new Error("La migración de la galería se canceló."));
+    });
+    localStorage.removeItem("ruta-rural-home-gallery");
+  }
+
+  async function mediaSource(item) {
+    if (item.data_url) return item.data_url;
+    if (item.blob instanceof Blob) {
+      if (!galleryObjectUrls.has(item.id)) {
+        galleryObjectUrls.set(item.id, URL.createObjectURL(item.blob));
+      }
+      return galleryObjectUrls.get(item.id);
+    }
+    return "";
+  }
+
+  async function renderMediaSlide(slide, item, selectedId, adminMode) {
+    const source = await mediaSource(item);
+    const title = document.createElement("h3");
+    title.className = "gallery-slide-title";
+    title.textContent = item.title;
+    slide.append(title);
+
+    if (!source) {
+      const unavailable = document.createElement("p");
+      unavailable.className = "empty";
+      unavailable.textContent = "No se pudo obtener la vista previa de este archivo.";
+      slide.append(unavailable);
+    } else if (item.media_type.startsWith("image/")) {
+      const image = document.createElement("img");
+      image.className = "gallery-preview";
+      image.src = source;
+      image.alt = item.title;
+      slide.append(image);
+    } else if (item.media_type.startsWith("video/")) {
+      const video = document.createElement("video");
+      video.className = "gallery-preview";
+      video.src = source;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      slide.append(video);
     } else {
-      const source = item.data_url || mediaUrl(item.object_path);
-      container.innerHTML = `<div class="gallery-document">📄
-        <a href="${escapeHtml(source)}" target="_blank" rel="noopener">Abrir ${escapeHtml(item.title)}</a>
-      </div>`;
+      const documentLink = document.createElement("a");
+      documentLink.className = "gallery-document";
+      documentLink.href = source;
+      documentLink.target = "_blank";
+      documentLink.rel = "noopener";
+      documentLink.textContent = "📄 Abrir " + item.title;
+      slide.append(documentLink);
+    }
+
+    if (adminMode) {
+      const status = document.createElement("span");
+      status.className = "status" + (item.id === selectedId ? " en_camino" : "");
+      status.textContent = item.id === selectedId ? "Visible en Inicio" : "En galería";
+      slide.append(status);
+      if (item.id !== selectedId) {
+        const button = document.createElement("button");
+        button.className = "button";
+        button.type = "button";
+        button.textContent = "Mostrar en Inicio";
+        button.addEventListener("click", () => window.featureGalleryItem(item.id));
+        slide.append(button);
+      }
+    }
+  }
+
+  async function renderGalleryCarousel(container, items, selectedId, adminMode = false) {
+    container.replaceChildren();
+    for (const [index, item] of items.entries()) {
+      const slide = document.createElement("article");
+      slide.className = "gallery-slide";
+      await renderMediaSlide(slide, item, selectedId, adminMode);
+      container.append(slide);
+      if (item.id === selectedId) {
+        requestAnimationFrame(() => { container.scrollLeft = index * container.clientWidth; });
+      }
+    }
+    const carousel = container.closest(".gallery-carousel");
+    const controls = carousel?.querySelector(".carousel-controls");
+    if (controls) controls.classList.toggle("hidden", items.length < 2);
+    updateCarouselCount(container);
+  }
+
+  function updateCarouselCount(track) {
+    const controls = track.closest(".gallery-carousel")?.querySelector(".carousel-count");
+    if (!controls) return;
+    const count = track.children.length;
+    const current = count ? Math.min(count, Math.round(track.scrollLeft / track.clientWidth) + 1) : 0;
+    controls.textContent = count ? `${current} / ${count}` : "";
+  }
+
+  function createCarouselControls(track) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "gallery-carousel";
+    track.classList.add("gallery-track");
+    track.parentNode.insertBefore(wrapper, track);
+    wrapper.append(track);
+    const controls = document.createElement("div");
+    controls.className = "carousel-controls hidden";
+    const previous = document.createElement("button");
+    previous.type = "button";
+    previous.setAttribute("aria-label", "Archivo anterior");
+    previous.textContent = "‹";
+    previous.onclick = () => {
+      const width = track.clientWidth;
+      const atStart = track.scrollLeft < width / 2;
+      track.scrollTo({ left: atStart ? track.scrollWidth - width : track.scrollLeft - width, behavior: "smooth" });
+    };
+    const count = document.createElement("span");
+    count.className = "carousel-count count";
+    const next = document.createElement("button");
+    next.type = "button";
+    next.setAttribute("aria-label", "Archivo siguiente");
+    next.textContent = "›";
+    next.onclick = () => {
+      const width = track.clientWidth;
+      const atEnd = track.scrollLeft + width >= track.scrollWidth - width / 2;
+      track.scrollTo({ left: atEnd ? 0 : track.scrollLeft + width, behavior: "smooth" });
+    };
+    controls.append(previous, count, next);
+    wrapper.append(controls);
+    track.addEventListener("scroll", () => updateCarouselCount(track), { passive: true });
+    return wrapper;
+  }
+
+  function initializeGalleryCarousels() {
+    for (const id of ["featuredFile", "authFeaturedFile", "galleryItems"]) {
+      if (!$(id).querySelector(".gallery-track")) {
+        const track = document.createElement("div");
+        $(id).append(track);
+        createCarouselControls(track);
+      }
     }
   }
 
   async function loadFeaturedGallery() {
     try {
-      const items = getLocalGallery();
-      const featuredId = localStorage.getItem(LOCAL_FEATURE_KEY);
-      const item = items.find(entry => entry.id === featuredId) || null;
-      if (!item) {
+      const items = await getLocalGallery();
+      if (!items.length) {
         $("featuredGallery").classList.add("hidden");
         $("authFeaturedGallery").classList.add("hidden");
         return;
       }
-      $("featuredTitle").textContent = item.title;
-      renderGalleryFile($("featuredFile"), item);
+      const selectedId = localStorage.getItem(LOCAL_FEATURE_KEY);
+      $("featuredTitle").textContent = "Galería de inicio";
+      $("authFeaturedTitle").textContent = "Galería de inicio";
+      await Promise.all([
+        renderGalleryCarousel($("featuredFile").querySelector(".gallery-track"), items, selectedId),
+        renderGalleryCarousel($("authFeaturedFile").querySelector(".gallery-track"), items, selectedId)
+      ]);
       $("featuredGallery").classList.remove("hidden");
-      $("authFeaturedTitle").textContent = item.title;
-      renderGalleryFile($("authFeaturedFile"), item);
       $("authFeaturedGallery").classList.remove("hidden");
     } catch (error) {
       $("featuredGallery").classList.add("hidden");
       $("authFeaturedGallery").classList.add("hidden");
-      console.error("No se pudo cargar el archivo destacado:", error);
+      console.error("No se pudo cargar la galería local:", error);
     }
   }
+
+  $("galleryFile").onchange = () => {
+    const file = $("galleryFile").files[0];
+    const preview = $("galleryUploadPreview");
+    preview.replaceChildren();
+    if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+    uploadPreviewUrl = null;
+    if (!file) {
+      preview.classList.add("hidden");
+      return;
+    }
+    const source = URL.createObjectURL(file);
+    uploadPreviewUrl = source;
+    const media = document.createElement(file.type.startsWith("video/") ? "video" : "img");
+    media.className = "gallery-preview";
+    media.src = source;
+    if (media instanceof HTMLVideoElement) {
+      media.controls = true;
+      media.playsInline = true;
+    } else if (file.type.startsWith("image/")) {
+      media.alt = "Vista previa de " + file.name;
+    } else {
+      media.remove();
+      const link = document.createElement("a");
+      link.href = source;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Vista previa del PDF: " + file.name;
+      preview.append(link);
+      preview.classList.remove("hidden");
+      return;
+    }
+    preview.append(media);
+    preview.classList.remove("hidden");
+  };
 
   $("uploadGalleryFile").onclick = async () => {
     const file = $("galleryFile").files[0];
     const title = $("galleryTitle").value.trim() || file?.name || "";
     if (!file) return message("galleryMessage", "Selecciona un archivo para agregar.", "error");
-    if (!["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"].includes(file.type)) {
-      return message("galleryMessage", "Solo se permiten imágenes o documentos PDF.", "error");
+    const supportedType = file.type.startsWith("image/") ||
+      ["video/mp4", "video/webm", "video/ogg", "application/pdf"].includes(file.type);
+    if (!supportedType) {
+      return message("galleryMessage", "Usa imágenes, videos MP4/WebM/OGG o documentos PDF.", "error");
     }
-    if (file.size > 3 * 1024 * 1024) {
-      return message("galleryMessage", "Para guardar el archivo sin Storage, no debe superar 3 MB.", "error");
+    const maxSize = file.type.startsWith("video/") ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (file.size > maxSize) {
+      return message("galleryMessage", file.type.startsWith("video/")
+        ? "El video no puede superar 50 MB."
+        : "La imagen o PDF no puede superar 10 MB.", "error");
     }
     $("uploadGalleryFile").disabled = true;
-    let uploadStage = "leer el archivo";
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
-        reader.readAsDataURL(file);
-      });
-      uploadStage = "guardar el archivo en la galería";
-      const items = getLocalGallery();
+      const items = await getLocalGallery();
       const item = {
         id: crypto.randomUUID(),
         title,
-        object_path: "embedded",
-        data_url: dataUrl,
         media_type: file.type,
-        selected: false,
-        created_by: sessionUser.id
+        blob: file,
+        createdAt: Date.now()
       };
-      items.unshift(item);
-      localStorage.setItem(LOCAL_GALLERY_KEY, JSON.stringify(items));
+      await galleryTransaction("readwrite", store => store.put(item));
       $("galleryFile").value = "";
       $("galleryTitle").value = "";
-      message("galleryMessage", "Archivo agregado. Elige “Mostrar en Inicio” para publicarlo.", "success");
-      loadGalleryItems();
+      $("galleryUploadPreview").replaceChildren();
+      $("galleryUploadPreview").classList.add("hidden");
+      message("galleryMessage", "Archivo agregado con vista previa. Elige “Mostrar en Inicio” para destacarlo.", "success");
+      await Promise.all([loadGalleryItems(), loadFeaturedGallery()]);
     } catch (error) {
-      message("galleryMessage", "Error al " + uploadStage + ": " + error.message, "error");
+      message("galleryMessage", "No se pudo guardar el archivo localmente: " + error.message, "error");
     } finally {
       $("uploadGalleryFile").disabled = false;
     }
@@ -894,28 +1149,25 @@
 
   async function loadGalleryItems() {
     try {
-      const items = getLocalGallery();
+      const items = await getLocalGallery();
       const featuredId = localStorage.getItem(LOCAL_FEATURE_KEY);
-      $("galleryItems").innerHTML = items.map(item => `
-        <div class="trip">
-          <b>${escapeHtml(item.title)}</b>
-          <span class="status ${item.id === featuredId ? "en_camino" : ""}">${item.id === featuredId ? "Visible en Inicio" : "En galería"}</span>
-          <div class="actions">
-            ${item.id === featuredId ? "" : `<button class="button" onclick="featureGalleryItem('${item.id}')">Mostrar en Inicio</button>`}
-          </div>
-        </div>
-      `).join("") || '<p class="empty">Todavía no hay archivos.</p>';
+      const container = $("galleryItems");
+      const track = container.querySelector(".gallery-track");
+      let emptyMessage = container.querySelector(".gallery-empty");
+      if (!items.length) {
+        track.replaceChildren();
+        if (!emptyMessage) {
+          emptyMessage = document.createElement("p");
+          emptyMessage.className = "empty gallery-empty";
+          emptyMessage.textContent = "Todavía no hay archivos.";
+          container.append(emptyMessage);
+        }
+        return;
+      }
+      emptyMessage?.remove();
+      await renderGalleryCarousel(track, items, featuredId, true);
     } catch (error) {
       $("galleryItems").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
-    }
-  }
-
-  function getLocalGallery() {
-    try {
-      const items = JSON.parse(localStorage.getItem(LOCAL_GALLERY_KEY) || "[]");
-      return Array.isArray(items) ? items : [];
-    } catch (_) {
-      return [];
     }
   }
 
@@ -928,6 +1180,8 @@
       message("galleryMessage", error.message, "error");
     }
   };
+
+  initializeGalleryCarousels();
 
   loadSession();
 

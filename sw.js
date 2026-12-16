@@ -1,4 +1,4 @@
-const CACHE = "ruta-rural-dagua-v1";
+const CACHE = "ruta-rural-dagua-v2";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
 
 self.addEventListener("install", event => {
