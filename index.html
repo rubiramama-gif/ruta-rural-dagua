@@ -8,6 +8,7 @@
   <title>Ruta Rural Dagua</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     :root {
       --green: #174f3a;
@@ -118,6 +119,18 @@
     .section-title { display: flex; align-items: end; justify-content: space-between; margin: 4px 0 12px; }
     .section-title h2 { margin: 0; font-size: 19px; }
     .count { color: var(--muted); font-size: 13px; }
+    .map {
+      width: 100%;
+      height: 320px;
+      border-radius: 14px;
+      background: #e8f1ec;
+      overflow: hidden;
+    }
+    .map-note { color: var(--muted); font-size: 13px; }
+    .vehicle-card { cursor: pointer; }
+    .vehicle-card.selected { border-color: var(--green); box-shadow: 0 0 0 2px var(--green-light); }
+    .vehicle-card .photo-preview { margin-top: 10px; }
+    .contact-button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: #e6f5eb; color: #087a47; text-decoration: none; font-weight: 800; }
     .trip {
       position: relative;
       border: 1px solid #e1e8e4;
@@ -174,15 +187,17 @@
     .gallery-carousel { position: relative; }
     .gallery-track {
       display: flex;
+      gap: 10px;
       overflow-x: auto;
       scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
       scrollbar-width: none;
       border-radius: 14px;
       background: #edf2ef;
     }
     .gallery-track::-webkit-scrollbar { display: none; }
     .gallery-slide {
-      flex: 0 0 100%;
+      flex: 0 0 calc(50% - 5px);
       min-width: 0;
       scroll-snap-align: start;
       overflow: hidden;
@@ -191,6 +206,10 @@
       background: white;
     }
     .gallery-slide-title { margin: 12px; font-size: 15px; }
+    @media (min-width: 760px) {
+      .gallery-slide { flex-basis: calc(33.333% - 7px); }
+      .gallery-preview { height: 220px; }
+    }
     .carousel-controls {
       display: flex;
       align-items: center;
@@ -323,10 +342,22 @@
           <label>Destino<input id="destination" placeholder="Ej. Dagua, centro"></label>
           <button id="createTrip" class="button">Crear solicitud</button>
           <p id="tripMessage"></p>
+          <div class="section-title" style="margin-top:22px"><h2>Conductores disponibles</h2><span id="availableDriverCount" class="count"></span></div>
+          <p class="map-note">Activa la ubicación del teléfono del conductor para verlo en el mapa.</p>
+          <div id="passengerMap" class="map" role="application" aria-label="Mapa de conductores disponibles"></div>
+          <div id="availableDrivers"></div>
+          <div id="selectedVehicle" class="hidden">
+            <p id="selectedVehicleName" class="success"></p>
+            <button id="requestSelectedVehicle" class="button">Solicitar este vehículo</button>
+          </div>
+          <p id="mapMessage" class="map-note"></p>
         </section>
 
         <section class="card" id="conductorHome">
           <div class="section-title"><h2>Viajes disponibles</h2><span id="availableCount" class="count"></span></div>
+          <button id="toggleAvailability" class="button secondary">Compartir GPS y aparecer disponible</button>
+          <p id="availabilityMessage" class="map-note">La ubicación solo se comparte con la app abierta y permiso de GPS.</p>
+          <div id="driverMap" class="map" role="application" aria-label="Mapa de mi ubicación"></div>
           <div id="conductorTrips"></div>
         </section>
 
@@ -365,6 +396,7 @@
           <label>Teléfono<input id="profilePhone" inputmode="tel"></label>
           <label>WhatsApp<input id="profileWhatsapp" inputmode="tel" placeholder="573001234567"></label>
           <div id="vehicleFields" class="hidden">
+            <label>Vehículo (marca/modelo y color)<input id="vehicleModel" maxlength="60" placeholder="Ej. Toyota Corolla blanco"></label>
             <label>Placa del vehículo<input id="vehiclePlate" maxlength="12" autocomplete="off"></label>
             <label>Foto del vehículo<input id="vehicleFile" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
             <img id="vehiclePreview" class="photo-preview hidden" alt="Vista previa del vehículo">
@@ -395,6 +427,7 @@
   }, 2500);
 </script>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
   const SUPABASE_URL = "https://zffcmanulokmlpnwulmp.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_c6DX0BnU4GG2no5QZ78rKQ_ZsBuX_Q5";
@@ -412,6 +445,18 @@
   let galleryMigrationPromise = null;
   let uploadPreviewUrl = null;
   const galleryObjectUrls = new Map();
+  const liveDriverLocations = new Map();
+  let passengerMap = null;
+  let driverMap = null;
+  let passengerDriverLayer = null;
+  let driverLocationLayer = null;
+  let availableDrivers = [];
+  let selectedDriverId = null;
+  let locationWatchId = null;
+  let locationHeartbeat = null;
+  let lastDriverPosition = null;
+  let lastLocationWrite = 0;
+  let availabilityRefresh = null;
 
   function message(id, text, type = "") {
     $(id).textContent = text;
@@ -432,6 +477,230 @@
       cancelado: "Cancelado"
     };
     return labels[status] || escapeHtml(status);
+  }
+
+  function whatsappHref(phone, text) {
+    const digits = String(phone || "").replace(/\D/g, "");
+    if (!digits) return "";
+    const number = digits.length === 10 ? "57" + digits : digits;
+    return "https://wa.me/" + number + "?text=" + encodeURIComponent(text);
+  }
+
+  function contactButton(phone, text = "Hola, te contacto por Ruta Rural Dagua.") {
+    const href = whatsappHref(phone, text);
+    if (!href) return "";
+    return `<a class="contact-button" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`;
+  }
+
+  function initializeMap(elementId, center = [3.66, -76.69], zoom = 12) {
+    if (!window.L) {
+      $(elementId).innerHTML = '<p class="empty">No se pudo cargar el mapa. Revisa tu conexión a internet.</p>';
+      return null;
+    }
+    const map = L.map(elementId).setView(center, zoom);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+    setTimeout(() => map.invalidateSize(), 100);
+    return map;
+  }
+
+  function ensureMaps() {
+    if (profile?.role === "pasajero" && !$("passengerHome").classList.contains("hidden")) {
+      passengerMap ||= initializeMap("passengerMap");
+      if (passengerMap && !passengerDriverLayer) {
+        passengerDriverLayer = L.layerGroup().addTo(passengerMap);
+      }
+      if (passengerMap) setTimeout(() => passengerMap.invalidateSize(), 100);
+    }
+    if (profile?.role === "conductor" && !$("conductorHome").classList.contains("hidden")) {
+      driverMap ||= initializeMap("driverMap");
+      if (driverMap && !driverLocationLayer) {
+        driverLocationLayer = L.layerGroup().addTo(driverMap);
+      }
+      if (driverMap) setTimeout(() => driverMap.invalidateSize(), 100);
+    }
+  }
+
+  function saveLocation(position) {
+    lastDriverPosition = {
+      latitude: position.coords.latitude,
+      longitude: position.coords.longitude,
+      accuracy: position.coords.accuracy
+    };
+    if (Date.now() - lastLocationWrite < 5000) return;
+    lastLocationWrite = Date.now();
+    const location = {
+      driver_id: sessionUser.id,
+      latitude: lastDriverPosition.latitude,
+      longitude: lastDriverPosition.longitude,
+      accuracy_m: Math.round(lastDriverPosition.accuracy),
+      updated_at: new Date().toISOString()
+    };
+    api("/rest/v1/driver_locations?on_conflict=driver_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(location)
+    }).then(() => updateOwnMapLocation())
+      .catch(error => message("availabilityMessage", "No se pudo actualizar el GPS: " + error.message, "error"));
+  }
+
+  function updateOwnMapLocation() {
+    if (!driverMap || !lastDriverPosition) return;
+    driverLocationLayer.clearLayers();
+    L.circleMarker([lastDriverPosition.latitude, lastDriverPosition.longitude], {
+      radius: 10, color: "#174f3a", fillColor: "#efb84a", fillOpacity: 0.9
+    }).bindPopup("Tu ubicación compartida").addTo(driverLocationLayer);
+    driverMap.setView([lastDriverPosition.latitude, lastDriverPosition.longitude], 15);
+  }
+
+  function startLocationSharing() {
+    if (!navigator.geolocation) {
+      throw new Error("Este navegador no permite compartir ubicación.");
+    }
+    if (locationWatchId !== null) return;
+    locationWatchId = navigator.geolocation.watchPosition(
+      saveLocation,
+      error => {
+        message("availabilityMessage", "No se pudo obtener el GPS: " + error.message, "error");
+        setDriverAvailability(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+    );
+    locationHeartbeat = setInterval(() => {
+      if (lastDriverPosition && profile?.is_online) {
+        saveLocation({ coords: lastDriverPosition });
+      }
+    }, 15000);
+  }
+
+  function stopLocationSharing() {
+    if (locationWatchId !== null) navigator.geolocation.clearWatch(locationWatchId);
+    locationWatchId = null;
+    if (locationHeartbeat) clearInterval(locationHeartbeat);
+    locationHeartbeat = null;
+    lastDriverPosition = null;
+    lastLocationWrite = 0;
+    if (driverLocationLayer) driverLocationLayer.clearLayers();
+  }
+
+  async function setDriverAvailability(online) {
+    try {
+      if (online && !navigator.geolocation) {
+        throw new Error("Este navegador no permite compartir ubicación.");
+      }
+      await rest("profiles", "PATCH",
+        "?id=eq." + encodeURIComponent(sessionUser.id), { is_online: online });
+      profile.is_online = online;
+      if (online) startLocationSharing();
+      $("toggleAvailability").textContent = online ? "Dejar de compartir ubicación" : "Compartir GPS y aparecer disponible";
+      $("toggleAvailability").classList.toggle("button", online);
+      $("toggleAvailability").classList.toggle("secondary", !online);
+      message("availabilityMessage", online
+        ? "Estás disponible. El GPS se comparte mientras esta app esté abierta."
+        : "Ya no apareces en el mapa.", online ? "success" : "");
+      if (!online) {
+        stopLocationSharing();
+        await rest("driver_locations", "DELETE", "?driver_id=eq." + encodeURIComponent(sessionUser.id));
+      }
+      loadAvailableDrivers();
+    } catch (error) {
+      if (online) {
+        stopLocationSharing();
+        if (profile?.is_online) {
+          try {
+            await rest("profiles", "PATCH",
+              "?id=eq." + encodeURIComponent(sessionUser.id), { is_online: false });
+            profile.is_online = false;
+          } catch (rollbackError) {
+            message("availabilityMessage", error.message + " No se pudo desactivar la disponibilidad: " + rollbackError.message, "error");
+            return;
+          }
+        }
+      }
+      message("availabilityMessage", error.message, "error");
+    }
+  }
+
+  function selectAvailableDriver(driverId) {
+    selectedDriverId = driverId;
+    const selected = availableDrivers.find(driver => driver.id === driverId);
+    if (!selected) return;
+    const label = [selected.vehicle_model, selected.vehicle_plate].filter(Boolean).join(" · ") || selected.name;
+    $("selectedVehicleName").textContent = "Vehículo seleccionado: " + label;
+    $("selectedVehicle").classList.remove("hidden");
+    renderAvailableDrivers();
+    renderPassengerDriverMarkers();
+  }
+
+  async function loadAvailableDrivers() {
+    if (profile?.role !== "pasajero" || !passengerMap) return;
+    try {
+      const drivers = await rest("profiles", "GET",
+        "?select=id,name,whatsapp,vehicle_plate,vehicle_model,vehicle_image_path&role=eq.conductor&approved=eq.true&is_online=eq.true&limit=100");
+      if (!drivers.length) {
+        availableDrivers = [];
+        $("availableDriverCount").textContent = "0 disponibles";
+        $("availableDrivers").innerHTML = '<p class="empty">No hay conductores compartiendo ubicación ahora.</p>';
+        passengerDriverLayer.clearLayers();
+        return;
+      }
+      const ids = drivers.map(driver => encodeURIComponent(driver.id)).join(",");
+      const cutoff = encodeURIComponent(new Date(Date.now() - 45000).toISOString());
+      const locations = await rest("driver_locations", "GET",
+        "?select=driver_id,latitude,longitude,updated_at&driver_id=in.(" + ids + ")&updated_at=gte." + cutoff);
+      const locationByDriver = new Map(locations.map(location => [location.driver_id, location]));
+      availableDrivers = drivers
+        .filter(driver => locationByDriver.has(driver.id))
+        .map(driver => ({ ...driver, ...locationByDriver.get(driver.id) }));
+      if (selectedDriverId && !availableDrivers.some(driver => driver.id === selectedDriverId)) {
+        selectedDriverId = null;
+        $("selectedVehicle").classList.add("hidden");
+      }
+      $("availableDriverCount").textContent = availableDrivers.length + " disponibles";
+      renderAvailableDrivers();
+      renderPassengerDriverMarkers();
+    } catch (error) {
+      message("mapMessage", "No se pudieron cargar los conductores: " + error.message, "error");
+    }
+  }
+
+  async function renderAvailableDrivers() {
+    const cards = await Promise.all(availableDrivers.map(async driver => {
+      const photo = driver.vehicle_image_path
+        ? await signedProfileUrl(driver.vehicle_image_path).catch(() => "")
+        : "";
+      const selected = selectedDriverId === driver.id;
+      return `<article class="trip vehicle-card${selected ? " selected" : ""}">
+        <b>${escapeHtml(driver.vehicle_model || "Vehículo rural")}</b>
+        <p class="trip-meta">Conductor: ${escapeHtml(driver.name || "Conductor")} · Placa: ${escapeHtml(driver.vehicle_plate || "Sin placa")}</p>
+        ${photo ? `<img class="photo-preview" src="${escapeHtml(photo)}" alt="Vehículo" onerror="this.remove()">` : ""}
+        <div class="actions">
+          <button class="button secondary" onclick="selectDriver('${driver.id}')">${selected ? "Vehículo seleccionado" : "Seleccionar vehículo"}</button>
+          ${contactButton(driver.whatsapp, "Hola, quisiera solicitar tu vehículo por Ruta Rural Dagua.")}
+        </div>
+      </article>`;
+    }));
+    $("availableDrivers").innerHTML = cards.join("") || '<p class="empty">No hay ubicaciones GPS recientes.</p>';
+  }
+
+  function renderPassengerDriverMarkers() {
+    if (!passengerMap || !passengerDriverLayer) return;
+    passengerDriverLayer.clearLayers();
+    availableDrivers.forEach(driver => {
+      const marker = L.circleMarker([driver.latitude, driver.longitude], {
+        radius: 10, color: "#174f3a",
+        fillColor: selectedDriverId === driver.id ? "#efb84a" : "#38a169",
+        fillOpacity: 0.9
+      }).addTo(passengerDriverLayer);
+      marker.bindPopup(`${escapeHtml(driver.vehicle_model || "Vehículo")} · ${escapeHtml(driver.vehicle_plate || "Sin placa")}`);
+      marker.on("click", () => selectAvailableDriver(driver.id));
+    });
+    if (availableDrivers.length && !passengerMap._ruralCentered) {
+      passengerMap.fitBounds(passengerDriverLayer.getBounds().pad(0.2), { maxZoom: 14 });
+      passengerMap._ruralCentered = true;
+    }
   }
 
   function getSession() {
@@ -586,7 +855,12 @@
     }
   };
 
-  $("logout").onclick = () => {
+  $("logout").onclick = async () => {
+    if (profile?.role === "conductor" && profile.is_online) {
+      await setDriverAvailability(false);
+    }
+    if (availabilityRefresh) clearInterval(availabilityRefresh);
+    stopLocationSharing();
     setSession(null);
     location.reload();
   };
@@ -645,6 +919,7 @@
     $("profilePhone").value = profile.phone || "";
     $("profileWhatsapp").value = profile.whatsapp || "";
     $("vehiclePlate").value = profile.vehicle_plate || "";
+    $("vehicleModel").value = profile.vehicle_model || "";
     $("vehicleFields").classList.toggle("hidden", profile.role !== "conductor");
     showImagePreview(null, $("avatarPreview"), null);
     showImagePreview(null, $("vehiclePreview"), null);
@@ -659,6 +934,7 @@
     $("conductorHome").classList.toggle("hidden", profile.role !== "conductor");
     $("adminHome").classList.toggle("hidden", profile.role !== "administrador");
     $("adminGallery").classList.toggle("hidden", profile.role !== "administrador");
+    ensureMaps();
 
     $("heroText").textContent = profile.role === "conductor"
       ? "Revisa las solicitudes pendientes de tu zona."
@@ -673,7 +949,20 @@
     }
 
     loadTrips();
-    if (profile.role === "conductor") loadConductorTrips();
+    if (profile.role === "pasajero") {
+      loadAvailableDrivers();
+      if (availabilityRefresh) clearInterval(availabilityRefresh);
+      availabilityRefresh = setInterval(loadAvailableDrivers, 10000);
+    }
+    if (profile.role === "conductor") {
+      loadConductorTrips();
+      $("toggleAvailability").textContent = profile.is_online
+        ? "Dejar de compartir ubicación"
+        : "Compartir GPS y aparecer disponible";
+      $("toggleAvailability").classList.toggle("button", Boolean(profile.is_online));
+      $("toggleAvailability").classList.toggle("secondary", !profile.is_online);
+      if (profile.is_online) startLocationSharing();
+    }
     if (profile.role === "administrador") loadAdminProfiles();
     if (profile.role === "administrador") loadGalleryItems();
   }
@@ -692,6 +981,7 @@
       name: $("profileName").value.trim(),
       phone: $("profilePhone").value.trim(),
       whatsapp: $("profileWhatsapp").value.trim(),
+      vehicle_model: profile.role === "conductor" ? $("vehicleModel").value.trim() : profile.vehicle_model || null,
       vehicle_plate: profile.role === "conductor" ? $("vehiclePlate").value.trim().toUpperCase() : profile.vehicle_plate || null
     };
     try {
@@ -722,24 +1012,39 @@
     }
   };
 
-  $("createTrip").onclick = async () => {
+  async function createTrip(requestedDriverId = null) {
     const origin = $("origin").value.trim();
     const destination = $("destination").value.trim();
     if (!origin || !destination) return message("tripMessage", "Escribe el origen y el destino.", "error");
+    if (requestedDriverId && !availableDrivers.some(driver => driver.id === requestedDriverId)) {
+      return message("tripMessage", "Ese conductor ya no aparece disponible. Elige otro o envía una solicitud abierta.", "error");
+    }
     try {
       await rest("trip_requests", "POST", "", {
         passenger_id: sessionUser.id,
         origin_text: origin,
         destination_text: destination,
+        requested_conductor_id: requestedDriverId,
         status: "pendiente"
       });
       $("destination").value = "";
-      message("tripMessage", "Solicitud creada.", "success");
+      $("selectedVehicle").classList.add("hidden");
+      selectedDriverId = null;
+      message("tripMessage", requestedDriverId
+        ? "Solicitud enviada al conductor seleccionado."
+        : "Solicitud abierta enviada a los conductores disponibles.", "success");
       loadTrips();
     } catch (error) {
       message("tripMessage", error.message, "error");
     }
+  }
+
+  $("createTrip").onclick = () => createTrip();
+  $("requestSelectedVehicle").onclick = () => {
+    if (selectedDriverId) createTrip(selectedDriverId);
   };
+  $("toggleAvailability").onclick = () => setDriverAvailability(!profile?.is_online);
+  window.selectDriver = selectAvailableDriver;
 
   async function loadTrips() {
     $("trips").innerHTML = '<p class="empty">Cargando solicitudes...</p>';
@@ -748,7 +1053,19 @@
       if (profile.role === "pasajero") query += "&passenger_id=eq." + encodeURIComponent(profile.id);
       const trips = await rest("trip_requests", "GET", query);
       $("tripCount").textContent = trips.length + (trips.length === 1 ? " viaje" : " viajes");
-      $("trips").innerHTML = trips.map(trip => `
+      const contactIds = trips.map(trip => profile.role === "pasajero"
+        ? trip.conductor_id || trip.requested_conductor_id
+        : trip.passenger_id).filter(Boolean);
+      const contacts = await loadProfileContacts(contactIds);
+      $("trips").innerHTML = trips.map(trip => {
+        const contactId = profile.role === "pasajero"
+          ? trip.conductor_id || trip.requested_conductor_id
+          : trip.passenger_id;
+        const contact = contacts.get(contactId);
+        const messageText = profile.role === "pasajero"
+          ? "Hola, te contacto por el viaje de Ruta Rural Dagua."
+          : "Hola, soy conductor y recibí tu solicitud en Ruta Rural Dagua.";
+        return `
         <div class="trip">
           <div class="trip-route">
             <span>${escapeHtml(trip.origin_text)}</span>
@@ -756,8 +1073,10 @@
             <span>${escapeHtml(trip.destination_text)}</span>
           </div>
           <span class="status ${escapeHtml(trip.status)}">${statusLabel(trip.status)}</span>
+          ${contact?.whatsapp ? `<p class="trip-meta">Contacto: ${escapeHtml(contact.name || "Usuario")}</p>${contactButton(contact.whatsapp, messageText)}` : ""}
         </div>
-      `).join("") || '<p class="empty">No hay solicitudes todavía.</p>';
+      `;
+      }).join("") || '<p class="empty">No hay solicitudes todavía.</p>';
     } catch (error) {
       $("trips").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
     }
@@ -765,18 +1084,27 @@
 
   async function loadConductorTrips() {
     try {
-      const trips = await rest("trip_requests", "GET", "?select=*&status=eq.pendiente&order=created_at.desc&limit=30");
+      const orFilter = encodeURIComponent("(requested_conductor_id.is.null,requested_conductor_id.eq." + sessionUser.id + ")");
+      const trips = await rest("trip_requests", "GET",
+        "?select=*&status=eq.pendiente&or=" + orFilter + "&order=created_at.desc&limit=30");
+      const contacts = await loadProfileContacts(trips.map(trip => trip.passenger_id));
       $("availableCount").textContent = trips.length + " disponibles";
-      $("conductorTrips").innerHTML = trips.map(trip => `
+      $("conductorTrips").innerHTML = trips.map(trip => {
+        const passenger = contacts.get(trip.passenger_id);
+        return `
         <div class="trip">
           <div class="trip-route">
             <span>${escapeHtml(trip.origin_text)}</span>
             <span class="arrow">→</span>
             <span>${escapeHtml(trip.destination_text)}</span>
           </div>
+          ${trip.requested_conductor_id ? '<span class="status">Solicitud para ti</span>' : ""}
+          ${passenger?.name ? `<p class="trip-meta">Pasajero: ${escapeHtml(passenger.name)}</p>` : ""}
+          ${passenger?.whatsapp ? contactButton(passenger.whatsapp, "Hola, soy conductor y vi tu solicitud en Ruta Rural Dagua.") : ""}
           <button class="button secondary" onclick="acceptTrip('${trip.id}')">Aceptar viaje</button>
         </div>
-      `).join("") || '<p class="empty">No hay viajes disponibles.</p>';
+      `;
+      }).join("") || '<p class="empty">No hay viajes disponibles.</p>';
     } catch (error) {
       $("conductorTrips").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
     }
@@ -784,8 +1112,9 @@
 
   window.acceptTrip = async id => {
     try {
+      const orFilter = encodeURIComponent("(requested_conductor_id.is.null,requested_conductor_id.eq." + sessionUser.id + ")");
       const updated = await rest("trip_requests", "PATCH",
-        "?id=eq." + encodeURIComponent(id) + "&status=eq.pendiente", {
+        "?id=eq." + encodeURIComponent(id) + "&status=eq.pendiente&or=" + orFilter, {
         status: "en_camino",
         conductor_id: sessionUser.id
       });
@@ -796,6 +1125,14 @@
       alert(error.message);
     }
   };
+
+  async function loadProfileContacts(ids) {
+    const uniqueIds = [...new Set(ids)];
+    if (!uniqueIds.length) return new Map();
+    const encodedIds = uniqueIds.map(id => encodeURIComponent(id)).join(",");
+    const contacts = await rest("profiles", "GET", "?select=id,name,whatsapp&id=in.(" + encodedIds + ")");
+    return new Map(contacts.map(contact => [contact.id, contact]));
+  }
 
   async function loadAdminProfiles() {
     try {
@@ -988,7 +1325,11 @@
       await renderMediaSlide(slide, item, selectedId, adminMode);
       container.append(slide);
       if (item.id === selectedId) {
-        requestAnimationFrame(() => { container.scrollLeft = index * container.clientWidth; });
+        requestAnimationFrame(() => {
+          const slideWidth = slide.getBoundingClientRect().width;
+          const visibleSlides = Math.max(1, Math.floor(container.clientWidth / slideWidth));
+          container.scrollLeft = Math.floor(index / visibleSlides) * container.clientWidth;
+        });
       }
     }
     const carousel = container.closest(".gallery-carousel");
@@ -1000,9 +1341,9 @@
   function updateCarouselCount(track) {
     const controls = track.closest(".gallery-carousel")?.querySelector(".carousel-count");
     if (!controls) return;
-    const count = track.children.length;
-    const current = count ? Math.min(count, Math.round(track.scrollLeft / track.clientWidth) + 1) : 0;
-    controls.textContent = count ? `${current} / ${count}` : "";
+    const pages = track.clientWidth ? Math.ceil(track.scrollWidth / track.clientWidth) : 0;
+    const current = pages ? Math.min(pages, Math.round(track.scrollLeft / track.clientWidth) + 1) : 0;
+    controls.textContent = pages ? `${current} / ${pages}` : "";
   }
 
   function createCarouselControls(track) {
